@@ -7,6 +7,7 @@ target/
 
 # Frontend Build & Node Modules
 frontend/node_modules/
+frontend/node/
 frontend/dist/
 frontend/build/
 frontend/.nx/
