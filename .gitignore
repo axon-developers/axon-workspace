@@ -1,0 +1,35 @@
+# Target & Java Build Directories
+target/
+*.jar
+*.war
+*.class
+*.ear
+
+# Frontend Build & Node Modules
+frontend/node_modules/
+frontend/dist/
+frontend/build/
+frontend/.nx/
+.eslintcache
+
+# Local Persistent Storage Data
+.axon/
+
+# IDE & Editor Configurations
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# OS Generated Files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Agent Scratch Directories
+scratch/
