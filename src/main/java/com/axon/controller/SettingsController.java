@@ -31,6 +31,9 @@ public class SettingsController {
         if (settings.getUserName() == null || settings.getUserName().trim().isEmpty()) {
             settings.setUserName("Axon User");
         }
+        if (settings.getServerPort() < 1024 || settings.getServerPort() > 65535) {
+            settings.setServerPort(8080);
+        }
 
         storageService.writeObject("settings", "settings.json", settings);
         return settings;

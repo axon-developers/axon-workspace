@@ -11,6 +11,7 @@ public class Settings {
     private String userTitle;   // User role or title (e.g. "Software Engineer")
     private String profilePic;  // Base64 image string or avatar URI
     private boolean disableSslVerification; // Postman/Insomnia-style SSL certificate verification bypass
+    private int serverPort; // Configurable HTTP listening port (default 8080)
 
     public Settings() {
         this.theme = "dark";
@@ -20,6 +21,7 @@ public class Settings {
         this.userTitle = "Workspace Lead";
         this.profilePic = "";
         this.disableSslVerification = false;
+        this.serverPort = 8080;
     }
 
     public Settings(String theme, String accentColor, String fontSize, String userName, String userTitle, String profilePic) {
@@ -30,6 +32,7 @@ public class Settings {
         this.userTitle = userTitle;
         this.profilePic = profilePic;
         this.disableSslVerification = false;
+        this.serverPort = 8080;
     }
 
     public String getTheme() { return theme; }
@@ -52,4 +55,7 @@ public class Settings {
 
     public boolean isDisableSslVerification() { return disableSslVerification; }
     public void setDisableSslVerification(boolean disableSslVerification) { this.disableSslVerification = disableSslVerification; }
+
+    public int getServerPort() { return serverPort <= 0 ? 8080 : serverPort; }
+    public void setServerPort(int serverPort) { this.serverPort = serverPort; }
 }

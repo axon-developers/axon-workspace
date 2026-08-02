@@ -522,6 +522,7 @@ const LogExplorerTab: React.FC<LogExplorerTabProps> = ({
   const [podSearch, setPodSearch] = useState('');
   const [logs, setLogs] = useState<LoraLogEntry[]>([]);
   const [selectedLog, setSelectedLog] = useState<LoraLogEntry | null>(null);
+  const [viewMode, setViewMode] = useState<'terminal' | 'cards'>('terminal');
 
   // Historical Log Fetching state
   const [sinceWindow, setSinceWindow] = useState('1h');
@@ -740,8 +741,26 @@ const LogExplorerTab: React.FC<LogExplorerTabProps> = ({
             </button>
           </div>
 
-          {/* Controls */}
-          <div className="flex items-center gap-1 ml-auto">
+          {/* Controls & Viewing Mode Switcher */}
+          <div className="flex items-center gap-1.5 ml-auto flex-wrap">
+            {/* Viewing Mode Toggle */}
+            <div className="flex items-center gap-0.5 bg-zinc-100 dark:bg-zinc-950 p-0.5 rounded-lg border border-zinc-200 dark:border-zinc-800 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => setViewMode('terminal')}
+                className={`px-2 py-0.5 rounded-md transition-all ${viewMode === 'terminal' ? 'bg-teal-500 text-white shadow-xs' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
+              >
+                📟 Terminal
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('cards')}
+                className={`px-2 py-0.5 rounded-md transition-all ${viewMode === 'cards' ? 'bg-teal-500 text-white shadow-xs' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
+              >
+                🎴 Incident Cards
+              </button>
+            </div>
+
             <button onClick={() => setConsoleTheme(t => t === 'dark' ? 'light' : 'dark')}
               className="flex items-center gap-1 px-2 py-0.5 text-xs font-semibold rounded-md border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200">
               {isDark ? <Sun size={12} className="text-amber-400" /> : <Moon size={12} className="text-indigo-500" />}
@@ -771,8 +790,24 @@ const LogExplorerTab: React.FC<LogExplorerTabProps> = ({
           </div>
         </div>
 
-        {/* Filter Inputs Bar */}
+        {/* Filter Inputs & Preset Pills Bar */}
         <div className="flex items-center gap-2 pt-1 border-t border-zinc-100 dark:border-zinc-800 flex-wrap">
+          {/* Quick Preset Filter Pills */}
+          <div className="flex items-center gap-1 text-[10px] font-bold">
+            <button
+              onClick={() => setLevelFilter(levelFilter === 'ERROR' ? 'ALL' : 'ERROR')}
+              className={`px-2 py-0.5 rounded-full border transition-all ${levelFilter === 'ERROR' ? 'bg-rose-500 text-white border-rose-600' : 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/30'}`}
+            >
+              🔥 Errors Only
+            </button>
+            <button
+              onClick={() => setTraceIdFilter(traceIdFilter ? '' : 'trace-')}
+              className={`px-2 py-0.5 rounded-full border transition-all ${traceIdFilter ? 'bg-indigo-600 text-white border-indigo-700' : 'bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border-indigo-500/30'}`}
+            >
+              ⚡ Traced Requests
+            </button>
+          </div>
+
           {/* Content Search */}
           <div className="relative flex-1 min-w-[180px]">
             <Search size={12} className="absolute left-2 top-2 text-zinc-400" />
@@ -819,7 +854,7 @@ const LogExplorerTab: React.FC<LogExplorerTabProps> = ({
       </div>
 
       {/* Feature 3: Log Volume Stacked Histogram */}
-      <LogHistogram logs={filteredLogs} isDark={isDark} onSelectBucketTime={() => {}} />
+      <LogHistogram logs={filteredLogs} isDark={isDark} onSelectBucketTime={(iso) => setSearchQuery(fmtTime(iso))} />
 
       {/* Feature 2: Correlated Trace Waterfall Panel */}
       {traceIdFilter && (
@@ -855,7 +890,62 @@ const LogExplorerTab: React.FC<LogExplorerTabProps> = ({
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto space-y-0.5 pr-1 text-[11px]">
+          {viewMode === 'cards' ? (
+            <div className="flex-1 overflow-y-auto space-y-2 pr-1 text-xs font-sans">
+              {filteredLogs.map(l => {
+                const isErr = l.logLevel === 'ERROR' || l.logLevel === 'FATAL';
+                const isWarn = l.logLevel === 'WARN';
+                const isInfo = l.logLevel === 'INFO';
+                const borderAccent = isErr ? 'border-l-4 border-l-rose-500' : isWarn ? 'border-l-4 border-l-amber-400' : isInfo ? 'border-l-4 border-l-emerald-500' : 'border-l-4 border-l-blue-400';
+
+                return (
+                  <div
+                    key={l.id}
+                    onClick={() => setSelectedLog(l)}
+                    className={`p-3 rounded-xl border ${borderAccent} transition-all cursor-pointer ${
+                      isDark ? 'bg-zinc-900/90 border-zinc-800 hover:border-zinc-700' : 'bg-white border-zinc-200 hover:border-zinc-300'
+                    } ${selectedLog?.id === l.id ? 'ring-2 ring-teal-500' : ''}`}
+                  >
+                    <div className="flex items-center justify-between gap-2 flex-wrap text-[11px] mb-1.5">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className={`px-2 py-0.5 rounded text-[10px] border ${levelBadgeStyle(l.logLevel, isDark)}`}>
+                          {l.logLevel}
+                        </span>
+                        <span className="font-mono text-zinc-400">{fmtTime(l.timestamp)}</span>
+                        <span className="px-2 py-0.5 rounded bg-zinc-100 dark:bg-zinc-800 text-zinc-700 dark:text-zinc-300 font-mono text-[10px] font-bold">
+                          {l.podName}
+                        </span>
+                        <span className="text-[10px] text-teal-600 dark:text-teal-400 font-bold">{l.region || 'us-east-1'}</span>
+                      </div>
+
+                      {l.traceId && (
+                        <button
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setTraceIdFilter(l.traceId!);
+                          }}
+                          className="px-2 py-0.5 text-[10px] font-mono rounded bg-indigo-500/10 text-indigo-400 border border-indigo-500/30 font-bold hover:bg-indigo-500/20"
+                        >
+                          ⚡ Trace: {l.traceId}
+                        </button>
+                      )}
+                    </div>
+
+                    <p className="text-xs font-mono text-zinc-800 dark:text-zinc-200 leading-relaxed break-all">
+                      {l.message}
+                    </p>
+                  </div>
+                );
+              })}
+
+              {filteredLogs.length === 0 && (
+                <div className="py-24 text-center text-xs text-zinc-500">
+                  No matching log entries found for current filters.
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="flex-1 overflow-y-auto space-y-0.5 pr-1 text-[11px]">
             {filteredLogs.map(l => (
               <div key={l.id} onClick={() => setSelectedLog(l)}
                 className={`flex items-start gap-2 py-0.5 px-1.5 rounded cursor-pointer transition-all ${isDark ? 'hover:bg-zinc-900' : 'hover:bg-zinc-100'} ${selectedLog?.id === l.id ? (isDark ? 'bg-zinc-850 border border-teal-500/50' : 'bg-teal-50 border border-teal-300') : ''}`}>
@@ -912,7 +1002,8 @@ const LogExplorerTab: React.FC<LogExplorerTabProps> = ({
             )}
             <div ref={logEndRef} />
           </div>
-        </div>
+        )}
+      </div>
 
         {/* Right: Detailed Log Line Drawer with 1-Click Filter Action Buttons */}
         {selectedLog && (

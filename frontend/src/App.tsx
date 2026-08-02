@@ -1,25 +1,35 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, lazy, Suspense } from 'react';
 import { HelpCircle, Activity, LayoutDashboard, CheckSquare, CreditCard as CardIcon, FileText as NotesIcon, Globe, Settings as SettingsIcon, PanelLeftClose, PanelLeftOpen, Menu, X, Sun, Moon, Sparkles, ChevronRight, Keyboard, Server, GitBranch, Terminal, Wrench, TrendingUp as StocksIcon, Search } from 'lucide-react';
 import { Dashboard } from './modules/dashboard/Dashboard';
-import { TodoModule } from './modules/todo/TodoModule';
-import { CardsModule } from './modules/cards/CardsModule';
-import { StocksModule } from './modules/stocks/StocksModule';
-import { NotesModule } from './modules/notes/NotesModule';
-import { WorldClockModule } from './modules/worldclock/WorldClockModule';
-import { SettingsModule, Settings } from './modules/settings/SettingsModule';
-import { KubeMateModule } from './modules/kubemate/KubeMateModule';
-import { JenxModule } from './modules/jenx/JenxModule';
-import { ZoweModule } from './modules/zowe/ZoweModule';
-import { LoraModule } from './modules/lora/LoraModule';
-import { DevUtilsModule } from './modules/devutils/DevUtilsModule';
-import { MReqModule } from './modules/mreq/MReqModule';
-import { HelpModule } from './modules/help/HelpModule';
+import { Settings } from './modules/settings/SettingsModule';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { apiFetch } from './lib/api';
 
 import { CommandPalette } from './components/CommandPalette';
 import { NotificationBell } from './components/NotificationBell';
 import { Zap } from 'lucide-react';
+
+// Lazy-loaded heavy tab modules for fast initial page load & code splitting
+const TodoModule = lazy(() => import('./modules/todo/TodoModule').then(m => ({ default: m.TodoModule })));
+const CardsModule = lazy(() => import('./modules/cards/CardsModule').then(m => ({ default: m.CardsModule })));
+const StocksModule = lazy(() => import('./modules/stocks/StocksModule').then(m => ({ default: m.StocksModule })));
+const NotesModule = lazy(() => import('./modules/notes/NotesModule').then(m => ({ default: m.NotesModule })));
+const WorldClockModule = lazy(() => import('./modules/worldclock/WorldClockModule').then(m => ({ default: m.WorldClockModule })));
+const SettingsModule = lazy(() => import('./modules/settings/SettingsModule').then(m => ({ default: m.SettingsModule })));
+const KubeMateModule = lazy(() => import('./modules/kubemate/KubeMateModule').then(m => ({ default: m.KubeMateModule })));
+const JenxModule = lazy(() => import('./modules/jenx/JenxModule').then(m => ({ default: m.JenxModule })));
+const ZoweModule = lazy(() => import('./modules/zowe/ZoweModule').then(m => ({ default: m.ZoweModule })));
+const LoraModule = lazy(() => import('./modules/lora/LoraModule').then(m => ({ default: m.LoraModule })));
+const DevUtilsModule = lazy(() => import('./modules/devutils/DevUtilsModule').then(m => ({ default: m.DevUtilsModule })));
+const MReqModule = lazy(() => import('./modules/mreq/MReqModule').then(m => ({ default: m.MReqModule })));
+const HelpModule = lazy(() => import('./modules/help/HelpModule').then(m => ({ default: m.HelpModule })));
+
+const ModuleLoader = () => (
+  <div className="w-full h-full flex flex-col items-center justify-center space-y-3 p-12 text-zinc-400">
+    <div className="w-8 h-8 rounded-full border-2 border-violet-500 border-t-transparent animate-spin" />
+    <span className="text-xs font-mono animate-pulse">Loading Axon workspace module...</span>
+  </div>
+);
 
 type Tab = 'dashboard' | 'todo' | 'cards' | 'stocks' | 'notes' | 'worldclock' | 'kubemate' | 'jenx' | 'zowe' | 'lora' | 'devutils' | 'mreq' | 'help' | 'settings';
 
@@ -30,21 +40,45 @@ export default function App() {
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
   const [showCommandPalette, setShowCommandPalette] = useState(false);
   
-  const [settings, setSettings] = useState<Settings>({
-    theme: 'dark',
-    accentColor: 'purple',
-    fontSize: 'medium'
+  // Synchronous zero-flicker settings initialization from localStorage cache
+  const [settings, setSettings] = useState<Settings>(() => {
+    try {
+      const cached = localStorage.getItem('axon_settings');
+      if (cached) return JSON.parse(cached);
+    } catch (e) {}
+    return {
+      theme: (localStorage.getItem('axon_theme') as any) || 'dark',
+      accentColor: (localStorage.getItem('axon_accent') as any) || 'purple',
+      fontSize: 'medium'
+    };
   });
 
   useEffect(() => {
     fetchSettings();
   }, []);
 
+  const isDark = useMemo(() => {
+    return settings.theme === 'dark' || 
+      (settings.theme === 'system' && Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches));
+  }, [settings.theme]);
+
   useEffect(() => {
+    if (isDark) {
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.classList.remove('dark');
+    }
+
     if (settings.accentColor) {
       document.documentElement.setAttribute('data-accent', settings.accentColor);
+      localStorage.setItem('axon_accent', settings.accentColor);
     }
-  }, [settings.accentColor]);
+
+    if (settings.theme) {
+      localStorage.setItem('axon_theme', settings.theme);
+    }
+    localStorage.setItem('axon_settings', JSON.stringify(settings));
+  }, [settings, isDark]);
 
   // Global Keybindings Listener (Ctrl+K, Ctrl+S, Ctrl+N, Ctrl+1..6, Ctrl+/, Esc)
   useEffect(() => {
@@ -117,6 +151,8 @@ export default function App() {
     const nextTheme: Settings['theme'] = settings.theme === 'light' ? 'dark' : 'light';
     const updated = { ...settings, theme: nextTheme };
     setSettings(updated);
+    localStorage.setItem('axon_theme', nextTheme);
+    localStorage.setItem('axon_settings', JSON.stringify(updated));
     try {
       await apiFetch('/settings', {
         method: 'POST',
@@ -126,9 +162,6 @@ export default function App() {
       console.error('Failed to update theme mode', e);
     }
   };
-
-  const isDark = settings.theme === 'dark' || 
-    (settings.theme === 'system' && !(window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches));
 
   const menuItems = [
     { id: 'dashboard', name: 'Dashboard', icon: LayoutDashboard },
@@ -186,38 +219,44 @@ export default function App() {
   const accentStyles = getAccentStyles(settings.accentColor);
 
   const renderContent = () => {
-    switch (activeTab) {
-      case 'dashboard':
-        return <Dashboard onNavigate={(tab) => setActiveTab(tab)} />;
-      case 'todo':
-        return <TodoModule />;
-      case 'cards':
-        return <CardsModule />;
-      case 'stocks':
-        return <StocksModule />;
-      case 'notes':
-        return <NotesModule />;
-      case 'worldclock':
-        return <WorldClockModule />;
-      case 'kubemate':
-        return <KubeMateModule />;
-      case 'jenx':
-        return <JenxModule />;
-      case 'zowe':
-        return <ZoweModule />;
-      case 'lora':
-        return <LoraModule />;
-      case 'devutils':
-        return <DevUtilsModule />;
-      case 'mreq':
-        return <MReqModule />;
-      case 'help':
-        return <HelpModule />;
-      case 'settings':
-        return <SettingsModule onSettingsChange={(newS) => setSettings(newS)} />;
-      default:
-        return <Dashboard onNavigate={(tab) => setActiveTab(tab)} />;
-    }
+    return (
+      <Suspense fallback={<ModuleLoader />}>
+        {(() => {
+          switch (activeTab) {
+            case 'dashboard':
+              return <Dashboard onNavigate={(tab) => setActiveTab(tab)} />;
+            case 'todo':
+              return <TodoModule />;
+            case 'cards':
+              return <CardsModule />;
+            case 'stocks':
+              return <StocksModule />;
+            case 'notes':
+              return <NotesModule />;
+            case 'worldclock':
+              return <WorldClockModule />;
+            case 'kubemate':
+              return <KubeMateModule />;
+            case 'jenx':
+              return <JenxModule />;
+            case 'zowe':
+              return <ZoweModule />;
+            case 'lora':
+              return <LoraModule />;
+            case 'devutils':
+              return <DevUtilsModule />;
+            case 'mreq':
+              return <MReqModule />;
+            case 'help':
+              return <HelpModule onNavigate={(tab) => setActiveTab(tab as Tab)} />;
+            case 'settings':
+              return <SettingsModule onSettingsChange={(newS) => setSettings(newS)} />;
+            default:
+              return <Dashboard onNavigate={(tab) => setActiveTab(tab)} />;
+          }
+        })()}
+      </Suspense>
+    );
   };
 
   return (

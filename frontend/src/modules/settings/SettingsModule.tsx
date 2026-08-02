@@ -3,7 +3,7 @@ import { apiFetch } from '../../lib/api';
 import { useToast } from '../../lib/ToastContext';
 import { 
   Sun, Moon, Monitor, Palette, Folder, Download, ShieldCheck, Check, Sparkles, 
-  User, Camera, Upload, Trash2, Briefcase, Smile 
+  User, Camera, Upload, Trash2, Briefcase, Smile, Server
 } from 'lucide-react';
 
 export interface Settings {
@@ -14,6 +14,7 @@ export interface Settings {
   userTitle?: string;
   profilePic?: string; // Base64 data URL or avatar preset identifier
   disableSslVerification?: boolean; // Postman/Insomnia SSL verification bypass
+  serverPort?: number; // Configurable HTTP listening port
 }
 
 interface SettingsModuleProps {
@@ -55,9 +56,12 @@ export function SettingsModule({ onSettingsChange }: SettingsModuleProps) {
       setSettings(data);
       setUserNameInput(data.userName || 'Axon User');
       setUserTitleInput(data.userTitle || 'Workspace Lead');
+      if (data.theme) localStorage.setItem('axon_theme', data.theme);
       if (data.accentColor) {
+        localStorage.setItem('axon_accent', data.accentColor);
         document.documentElement.setAttribute('data-accent', data.accentColor);
       }
+      localStorage.setItem('axon_settings', JSON.stringify(data));
     } catch (e) {
       console.error(e);
     } finally {
@@ -68,10 +72,13 @@ export function SettingsModule({ onSettingsChange }: SettingsModuleProps) {
   const handleSave = async (updatedSettings: Settings) => {
     setSettings(updatedSettings);
     
-    // Immediately apply data-accent attribute
+    // Immediately cache and apply theme and data-accent attribute
+    if (updatedSettings.theme) localStorage.setItem('axon_theme', updatedSettings.theme);
     if (updatedSettings.accentColor) {
+      localStorage.setItem('axon_accent', updatedSettings.accentColor);
       document.documentElement.setAttribute('data-accent', updatedSettings.accentColor);
     }
+    localStorage.setItem('axon_settings', JSON.stringify(updatedSettings));
 
     if (onSettingsChange) {
       onSettingsChange(updatedSettings);
@@ -420,6 +427,53 @@ export function SettingsModule({ onSettingsChange }: SettingsModuleProps) {
                 {settings.disableSslVerification
                   ? 'Axon will trust all HTTPS certificates (including self-signed, expired, and untrusted CAs) across MReq, DevUtils, and Jenkins connections.'
                   : 'Outbound HTTPS requests require valid, trusted CA certificates. Turn on if connecting to local development microservices with self-signed SSL certs.'}
+              </p>
+            </div>
+          </div>
+
+          {/* Axon Application Server Port Configuration Card */}
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Server className="text-violet-600 dark:text-violet-400" size={20} />
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-900 dark:text-white">Axon Server Listening Port</h3>
+                  <p className="text-xs text-zinc-500">Configure the HTTP port for Axon's Spring Boot application server (default: 8080).</p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 pt-1">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-semibold text-zinc-500 uppercase tracking-wider">Port Number:</label>
+                <input
+                  type="number"
+                  min={1024}
+                  max={65535}
+                  value={settings.serverPort || 8080}
+                  onChange={(e) => {
+                    const val = parseInt(e.target.value, 10);
+                    setSettings({ ...settings, serverPort: isNaN(val) ? 8080 : val });
+                  }}
+                  className="w-32 bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-1.5 text-xs font-mono font-bold text-zinc-900 dark:text-white focus:outline-none focus:border-violet-500"
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSave({ ...settings, serverPort: settings.serverPort || 8080 })}
+                className="px-4 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold shadow-xs transition-all"
+              >
+                Save Port Preference
+              </button>
+            </div>
+
+            <div className="p-3 bg-zinc-50 dark:bg-zinc-950/60 rounded-xl border border-zinc-200 dark:border-zinc-800/80 text-xs text-zinc-600 dark:text-zinc-400 space-y-1 font-mono">
+              <span className="font-semibold text-zinc-800 dark:text-zinc-200 block">
+                ⚡ Port Resolution Order:
+              </span>
+              <p className="text-[11px] leading-relaxed text-zinc-500 font-sans">
+                CLI Flag (<code className="font-mono text-violet-500">--server.port=9090</code>) &gt; Environment variables (<code className="font-mono text-violet-500">PORT</code> / <code className="font-mono text-violet-500">SERVER_PORT</code>) &gt; Saved Preference (<code className="font-mono text-violet-500">{settings.serverPort || 8080}</code>) &gt; Default (<code className="font-mono text-violet-500">8080</code>).
               </p>
             </div>
           </div>
