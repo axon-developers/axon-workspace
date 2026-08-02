@@ -13,6 +13,7 @@ export interface Settings {
   userName?: string;
   userTitle?: string;
   profilePic?: string; // Base64 data URL or avatar preset identifier
+  disableSslVerification?: boolean; // Postman/Insomnia SSL verification bypass
 }
 
 interface SettingsModuleProps {
@@ -382,6 +383,44 @@ export function SettingsModule({ onSettingsChange }: SettingsModuleProps) {
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* HTTPS SSL Certificate Verification (Postman / Insomnia Mode) Card */}
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-6 space-y-4 shadow-2xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="text-violet-600 dark:text-violet-400" size={20} />
+                <div>
+                  <h3 className="font-bold text-sm text-zinc-900 dark:text-white">SSL Certificate Verification</h3>
+                  <p className="text-xs text-zinc-500">Postman / Insomnia mode: Bypass SSL certificate validation when calling self-signed HTTPS microservices.</p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleSave({ ...settings, disableSslVerification: !settings.disableSslVerification })}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-hidden ${
+                  settings.disableSslVerification ? 'bg-amber-500' : 'bg-zinc-300 dark:bg-zinc-700'
+                }`}
+              >
+                <span
+                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                    settings.disableSslVerification ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="p-3 bg-zinc-50 dark:bg-zinc-950/60 rounded-xl border border-zinc-200 dark:border-zinc-800/80 text-xs text-zinc-600 dark:text-zinc-400 space-y-1">
+              <span className="font-semibold text-zinc-800 dark:text-zinc-200 block">
+                {settings.disableSslVerification ? '⚠️ SSL Verification Disabled (Insecure / Dev Mode)' : '🔒 SSL Verification Enabled (Strict)'}
+              </span>
+              <p className="text-[11px] leading-relaxed text-zinc-500">
+                {settings.disableSslVerification
+                  ? 'Axon will trust all HTTPS certificates (including self-signed, expired, and untrusted CAs) across MReq, DevUtils, and Jenkins connections.'
+                  : 'Outbound HTTPS requests require valid, trusted CA certificates. Turn on if connecting to local development microservices with self-signed SSL certs.'}
+              </p>
             </div>
           </div>
 

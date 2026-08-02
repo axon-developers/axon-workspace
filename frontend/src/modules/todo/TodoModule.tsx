@@ -6,10 +6,13 @@ export type { Task };
 import { useReminders } from './useReminders';
 
 import { QuickAddModal } from './QuickAddModal';
+import { TaskDetailDrawer } from './TaskDetailDrawer';
+import { PomodoroTimerModal } from './PomodoroTimerModal';
 import { 
   Plus, Inbox, Calendar, Sun, Clock, Hash, Tag, Flame, 
-  List, LayoutGrid, CheckCircle2, ChevronRight, ChevronLeft, AlertCircle, Filter, 
-  CalendarDays, CalendarRange, X, Check, Trash2, Bell, RefreshCw, SlidersHorizontal 
+  List, LayoutGrid, CheckCircle2, ChevronRight, ChevronLeft, ChevronDown, AlertCircle, Filter, 
+  CalendarDays, CalendarRange, X, Check, Trash2, Bell, RefreshCw, SlidersHorizontal,
+  Download, Layers, Sparkles, BarChart2, CheckSquare, ArrowUpRight, Folder
 } from 'lucide-react';
 
 export function TodoModule() {
@@ -25,20 +28,36 @@ export function TodoModule() {
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [quickAddDateOverride, setQuickAddDateOverride] = useState<string | undefined>();
 
-  // Filter State (Phase 3)
+  // Task Detail Drawer State
+  const [detailDrawerTask, setDetailDrawerTask] = useState<Task | null>(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+
+  // Pomodoro Focus Modal State
+  const [activePomodoroTask, setActivePomodoroTask] = useState<Task | null>(null);
+  const [isPomodoroOpen, setIsPomodoroOpen] = useState(false);
+
+  // Multi-Select Batch State
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const [showBatchRescheduleMenu, setShowBatchRescheduleMenu] = useState(false);
+  const [showOverdueRescheduleMenu, setShowOverdueRescheduleMenu] = useState(false);
+
+  // Filter State
   const [showFilters, setShowFilters] = useState(false);
   const [filterPriority, setFilterPriority] = useState<string>('all');
   const [filterLabel, setFilterLabel] = useState<string>('all');
   const [filterStatus, setFilterStatus] = useState<string>('all');
   const [filterDue, setFilterDue] = useState<string>('all');
 
-  // Wire browser reminders
-  useReminders(tasks, async (updatedTask) => {
-    try {
-      await apiFetch('/todo/tasks', { method: 'POST', body: JSON.stringify(updatedTask) });
-    } catch (e) { console.error(e); }
-  });
-  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  // Keyboard Navigation Index
+  const [focusedTaskIndex, setFocusedTaskIndex] = useState<number>(-1);
+
+  // Backend Stats Data (Streak, Velocity)
+  const [statsData, setStatsData] = useState<{
+    streakDays?: number;
+    last7DaysCompleted?: Record<string, number>;
+    totalTimeSpentMinutes?: number;
+    completedToday?: number;
+  }>({});
 
   // Day Planned Work Popup Modal State (for Monthly view clicks)
   const [selectedDayPopupDate, setSelectedDayPopupDate] = useState<string | null>(null);
@@ -63,16 +82,29 @@ export function TodoModule() {
 
   const [currentMonthDate, setCurrentMonthDate] = useState<Date>(new Date());
 
+  // Wire browser reminders
+  useReminders(tasks, async (updatedTask) => {
+    try {
+      await apiFetch('/todo/tasks', { method: 'POST', body: JSON.stringify(updatedTask) });
+    } catch (e) { console.error(e); }
+  });
+
   useEffect(() => {
     fetchTasks();
+    fetchStats();
 
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'q' && !(e.target instanceof HTMLInputElement) && !(e.target instanceof HTMLTextAreaElement)) {
+      // Ignore if user typing in input/textarea
+      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
+
+      const key = e.key.toLowerCase();
+      if (key === 'q') {
         e.preventDefault();
         setQuickAddDateOverride(undefined);
         setShowQuickAdd(true);
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
@@ -89,7 +121,16 @@ export function TodoModule() {
     }
   };
 
-  const handleSaveTask = async (taskData: any) => {
+  const fetchStats = async () => {
+    try {
+      const res = await apiFetch<any>('/todo/stats');
+      setStatsData(res || {});
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const handleSaveTask = async (taskData: Task) => {
     try {
       await apiFetch<Task>('/todo/tasks', {
         method: 'POST',
@@ -97,6 +138,7 @@ export function TodoModule() {
       });
       showToast('Task saved');
       fetchTasks();
+      fetchStats();
     } catch (e) {
       console.error(e);
       showToast('Failed to save task', 'error');
@@ -104,7 +146,14 @@ export function TodoModule() {
   };
 
   const handleToggleComplete = async (task: Task) => {
-    const updated = { ...task, completed: !task.completed, status: (!task.completed ? 'DONE' : 'TODO') as Task['status'] };
+    const nowIso = new Date().toISOString();
+    const isNowCompleted = !task.completed;
+    const updated: Task = { 
+      ...task, 
+      completed: isNowCompleted, 
+      status: isNowCompleted ? 'DONE' : 'TODO',
+      completedAt: isNowCompleted ? nowIso : undefined
+    };
     
     setTasks(prev => prev.map(t => t.id === task.id ? updated : t));
 
@@ -113,9 +162,10 @@ export function TodoModule() {
         method: 'POST',
         body: JSON.stringify(updated)
       });
-      if (!task.completed) {
+      if (isNowCompleted) {
         showToast('Task completed! 🎉');
       }
+      fetchStats();
     } catch (e) {
       console.error(e);
       fetchTasks();
@@ -128,6 +178,7 @@ export function TodoModule() {
       await apiFetch(`/todo/tasks/${id}`, { method: 'DELETE' });
       showToast('Task deleted');
       fetchTasks();
+      fetchStats();
     } catch (e) {
       console.error(e);
       showToast('Failed to delete task', 'error');
@@ -183,6 +234,183 @@ export function TodoModule() {
     }
   };
 
+  // --- POMODORO TIMER & LOGGING ---
+  const handleStartPomodoro = (task: Task) => {
+    setActivePomodoroTask(task);
+    setIsPomodoroOpen(true);
+  };
+
+  const handleLogFocusTime = async (taskId: string, minutes: number) => {
+    const targetTask = tasks.find(t => t.id === taskId);
+    if (!targetTask) return;
+    const updated = {
+      ...targetTask,
+      timeSpentMinutes: (targetTask.timeSpentMinutes || 0) + minutes
+    };
+    setTasks(prev => prev.map(t => t.id === taskId ? updated : t));
+    try {
+      await apiFetch('/todo/tasks', { method: 'POST', body: JSON.stringify(updated) });
+      showToast(`Logged ${minutes}m focus time! 🔥`);
+      fetchStats();
+    } catch (e) { console.error(e); }
+  };
+
+  // --- MULTI-SELECT BATCH OPERATIONS ---
+  const handleToggleSelectTask = (taskId: string) => {
+    setSelectedTaskIds(prev => 
+      prev.includes(taskId) ? prev.filter(id => id !== taskId) : [...prev, taskId]
+    );
+  };
+
+  const handleSelectAllInView = () => {
+    const viewTaskIds = filteredTasks.map(t => t.id!).filter(Boolean);
+    if (selectedTaskIds.length === viewTaskIds.length) {
+      setSelectedTaskIds([]);
+    } else {
+      setSelectedTaskIds(viewTaskIds);
+    }
+  };
+
+  const handleBatchComplete = async () => {
+    if (selectedTaskIds.length === 0) return;
+    const nowIso = new Date().toISOString();
+    const updatedTasks = tasks.map(t => {
+      if (selectedTaskIds.includes(t.id!)) {
+        return { ...t, completed: true, status: 'DONE' as Task['status'], completedAt: nowIso };
+      }
+      return t;
+    });
+    setTasks(updatedTasks);
+    try {
+      await apiFetch('/todo/tasks/bulk', { method: 'PUT', body: JSON.stringify(updatedTasks) });
+      showToast(`Completed ${selectedTaskIds.length} tasks 🎉`);
+      setSelectedTaskIds([]);
+      fetchStats();
+    } catch (e) { console.error(e); fetchTasks(); }
+  };
+
+  const handleBatchChangePriority = async (p: 'P1' | 'P2' | 'P3' | 'P4') => {
+    if (selectedTaskIds.length === 0) return;
+    const updatedTasks = tasks.map(t => selectedTaskIds.includes(t.id!) ? { ...t, priority: p } : t);
+    setTasks(updatedTasks);
+    try {
+      await apiFetch('/todo/tasks/bulk', { method: 'PUT', body: JSON.stringify(updatedTasks) });
+      showToast(`Set priority to ${p} for ${selectedTaskIds.length} tasks`);
+      setSelectedTaskIds([]);
+    } catch (e) { console.error(e); fetchTasks(); }
+  };
+
+  const handleBatchReschedule = async (targetDateStr: string) => {
+    if (selectedTaskIds.length === 0) return;
+    const updatedTasks = tasks.map(t => selectedTaskIds.includes(t.id!) ? { ...t, dueDate: targetDateStr } : t);
+    setTasks(updatedTasks);
+    try {
+      await apiFetch('/todo/tasks/bulk', { method: 'PUT', body: JSON.stringify(updatedTasks) });
+      showToast(`Rescheduled ${selectedTaskIds.length} tasks to ${targetDateStr}`);
+      setSelectedTaskIds([]);
+      setShowBatchRescheduleMenu(false);
+    } catch (e) { console.error(e); fetchTasks(); }
+  };
+
+  const handleBatchDelete = async () => {
+    if (selectedTaskIds.length === 0) return;
+    if (!confirm(`Delete ${selectedTaskIds.length} selected tasks?`)) return;
+    const remaining = tasks.filter(t => !selectedTaskIds.includes(t.id!));
+    setTasks(remaining);
+    try {
+      await apiFetch('/todo/tasks/bulk', { method: 'PUT', body: JSON.stringify(remaining) });
+      showToast(`Deleted ${selectedTaskIds.length} tasks`);
+      setSelectedTaskIds([]);
+      fetchStats();
+    } catch (e) { console.error(e); fetchTasks(); }
+  };
+
+  // --- OVERDUE QUICK RESCHEDULER ---
+  const handleRescheduleAllOverdue = async (option: 'today' | 'tomorrow' | 'nextweek') => {
+    const today = new Date();
+    let newDate = today.toISOString().split('T')[0];
+    if (option === 'tomorrow') {
+      const d = new Date(today); d.setDate(d.getDate() + 1);
+      newDate = d.toISOString().split('T')[0];
+    } else if (option === 'nextweek') {
+      const d = new Date(today); d.setDate(d.getDate() + 7);
+      newDate = d.toISOString().split('T')[0];
+    }
+
+    const todayStr = today.toISOString().split('T')[0];
+    const overdueList = tasks.filter(t => t.dueDate && t.dueDate < todayStr && !t.completed);
+    if (overdueList.length === 0) return;
+
+    const overdueIds = overdueList.map(t => t.id);
+    const updated = tasks.map(t => overdueIds.includes(t.id) ? { ...t, dueDate: newDate } : t);
+    setTasks(updated);
+
+    try {
+      await apiFetch('/todo/tasks/bulk', { method: 'PUT', body: JSON.stringify(updated) });
+      showToast(`Rescheduled ${overdueList.length} overdue tasks to ${newDate}`);
+      setShowOverdueRescheduleMenu(false);
+    } catch (e) { console.error(e); fetchTasks(); }
+  };
+
+  // --- EXPORT FUNCTIONALITY ---
+  const handleExportCSV = () => {
+    const headers = ['ID', 'Title', 'Description', 'Status', 'Priority', 'Project', 'Section', 'DueDate', 'DueTime', 'Completed', 'TimeSpentMinutes'];
+    const rows = tasks.map(t => [
+      t.id || '',
+      `"${(t.title || '').replace(/"/g, '""')}"`,
+      `"${(t.description || '').replace(/"/g, '""')}"`,
+      t.status || 'TODO',
+      t.priority || 'P4',
+      t.projectId || 'inbox',
+      t.sectionName || '',
+      t.dueDate || '',
+      t.dueTime || '',
+      t.completed ? 'TRUE' : 'FALSE',
+      t.timeSpentMinutes || 0
+    ]);
+
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement('a');
+    link.setAttribute('href', encodedUri);
+    link.setAttribute('download', `axon_tasks_${new Date().toISOString().split('T')[0]}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Exported tasks to CSV');
+  };
+
+  const handleExportICS = () => {
+    const lines = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//Axon Task Planner//EN'
+    ];
+
+    tasks.filter(t => t.dueDate && !t.completed).forEach(t => {
+      const cleanDate = t.dueDate?.replace(/-/g, '');
+      lines.push(
+        'BEGIN:VEVENT',
+        `SUMMARY:${t.title}`,
+        `DESCRIPTION:${t.description || ''}`,
+        `DTSTART;VALUE=DATE:${cleanDate}`,
+        `UID:${t.id}@axon`,
+        'END:VEVENT'
+      );
+    });
+
+    lines.push('END:VCALENDAR');
+    const blob = new Blob([lines.join('\r\n')], { type: 'text/calendar;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `axon_tasks_${new Date().toISOString().split('T')[0]}.ics`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    showToast('Exported tasks to iCal (.ics)');
+  };
+
   const handleAddProject = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newProjectName.trim()) return;
@@ -211,7 +439,6 @@ export function TodoModule() {
       case 'inbox':
         base = tasks.filter(t => !t.projectId || t.projectId === 'inbox'); break;
       case 'today':
-        // Only EXACTLY today's tasks (NOT overdue — those get a separate section)
         base = tasks.filter(t => t.dueDate === todayStr); break;
       case 'upcoming':
         base = tasks.filter(t => t.dueDate && t.dueDate > todayStr); break;
@@ -237,7 +464,6 @@ export function TodoModule() {
   };
 
   const filteredTasks = getFilteredTasks();
-  // Overdue = past date, not completed, shown SEPARATELY only in Today view
   const overdueTasks = tasks.filter(t => t.dueDate && t.dueDate < todayStr && !t.completed);
   const completedTodayCount = tasks.filter(t => t.completed).length;
   const activeFilterCount = [filterPriority, filterLabel, filterStatus, filterDue].filter(f => f !== 'all').length;
@@ -250,17 +476,17 @@ export function TodoModule() {
     setDragTaskId(taskId);
   };
 
-  const handleDragOver = (e: React.DragEvent, status: string) => {
+  const handleDragOver = (e: React.DragEvent, statusOrDate: string) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = 'move';
-    setDragOverColumn(status);
+    setDragOverColumn(statusOrDate);
   };
 
   const handleDragLeave = () => {
     setDragOverColumn(null);
   };
 
-  const handleDrop = async (e: React.DragEvent, newStatus: string) => {
+  const handleDropStatus = async (e: React.DragEvent, newStatus: string) => {
     e.preventDefault();
     setDragOverColumn(null);
     if (!dragTaskId) return;
@@ -272,9 +498,9 @@ export function TodoModule() {
       ...task,
       status: newStatus as Task['status'],
       completed: newStatus === 'DONE',
+      completedAt: newStatus === 'DONE' ? new Date().toISOString() : undefined
     };
 
-    // Optimistic update
     setTasks(prev => prev.map(t => t.id === dragTaskId ? updated : t));
     setDragTaskId(null);
 
@@ -282,6 +508,32 @@ export function TodoModule() {
       await apiFetch('/todo/tasks', { method: 'POST', body: JSON.stringify(updated) });
       if (newStatus === 'DONE') showToast('Task moved to Done! 🎉');
       else showToast(`Task moved to ${newStatus.replace('_', ' ')}`);
+      fetchStats();
+    } catch (e) {
+      console.error(e);
+      fetchTasks();
+    }
+  };
+
+  const handleDropDate = async (e: React.DragEvent, targetDateStr: string) => {
+    e.preventDefault();
+    setDragOverColumn(null);
+    if (!dragTaskId) return;
+
+    const task = tasks.find(t => t.id === dragTaskId);
+    if (!task || task.dueDate === targetDateStr) { setDragTaskId(null); return; }
+
+    const updated: Task = {
+      ...task,
+      dueDate: targetDateStr
+    };
+
+    setTasks(prev => prev.map(t => t.id === dragTaskId ? updated : t));
+    setDragTaskId(null);
+
+    try {
+      await apiFetch('/todo/tasks', { method: 'POST', body: JSON.stringify(updated) });
+      showToast(`Rescheduled task to ${targetDateStr}`);
     } catch (e) {
       console.error(e);
       fetchTasks();
@@ -290,7 +542,6 @@ export function TodoModule() {
 
   const dailyGoal = 5;
   const goalPct = Math.min(100, Math.round((completedTodayCount / dailyGoal) * 100));
-
 
   // --- WEEKLY VIEW HELPERS ---
   const getWeekDays = (startDate: Date) => {
@@ -345,7 +596,12 @@ export function TodoModule() {
         <div 
           key={day} 
           onClick={() => setSelectedDayPopupDate(cellDateStr)}
-          className="h-32 border border-zinc-200 dark:border-zinc-800/60 p-2.5 bg-white dark:bg-zinc-900/40 flex flex-col justify-between hover:bg-violet-500/5 dark:hover:bg-violet-500/10 transition-all cursor-pointer group"
+          onDragOver={(e) => handleDragOver(e, cellDateStr)}
+          onDragLeave={handleDragLeave}
+          onDrop={(e) => handleDropDate(e, cellDateStr)}
+          className={`h-32 border border-zinc-200 dark:border-zinc-800/60 p-2.5 bg-white dark:bg-zinc-900/40 flex flex-col justify-between hover:bg-violet-500/5 dark:hover:bg-violet-500/10 transition-all cursor-pointer group ${
+            dragOverColumn === cellDateStr ? 'bg-violet-500/20 border-violet-500' : ''
+          }`}
         >
           <div className="flex justify-between items-start">
             <span className={`text-xs font-bold px-2 py-0.5 rounded-full ${
@@ -364,7 +620,9 @@ export function TodoModule() {
             {dayTasks.map(t => (
               <div 
                 key={t.id} 
-                className={`text-[10px] px-2 py-1 rounded-md truncate font-medium border flex items-center justify-between ${
+                draggable
+                onDragStart={() => handleDragStart(t.id!)}
+                className={`text-[10px] px-2 py-1 rounded-md truncate font-medium border flex items-center justify-between cursor-grab ${
                   t.priority === 'P1' ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/20' :
                   t.priority === 'P2' ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20' :
                   t.priority === 'P3' ? 'bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/20' :
@@ -389,11 +647,10 @@ export function TodoModule() {
     return cells;
   };
 
-  // Determine whether internal sidebar should be hidden
   const hideInternalSidebar = layoutMode === 'weekly' || layoutMode === 'monthly';
 
   return (
-    <div className="space-y-6 w-full">
+    <div className="w-full space-y-6 pb-12">
       
       {/* Quick Add Hotkey Drawer Modal */}
       <QuickAddModal
@@ -403,6 +660,25 @@ export function TodoModule() {
         projects={projects}
         defaultProjectId={activeView === 'today' || activeView === 'upcoming' ? 'inbox' : activeView}
         initialDueDate={quickAddDateOverride}
+      />
+
+      {/* Task Detail Drawer */}
+      <TaskDetailDrawer
+        task={detailDrawerTask}
+        isOpen={isDrawerOpen}
+        onClose={() => { setIsDrawerOpen(false); setDetailDrawerTask(null); }}
+        onSave={handleSaveTask}
+        onDelete={handleDeleteTask}
+        onStartPomodoro={handleStartPomodoro}
+        projects={projects}
+      />
+
+      {/* Pomodoro Focus Modal */}
+      <PomodoroTimerModal
+        task={activePomodoroTask}
+        isOpen={isPomodoroOpen}
+        onClose={() => { setIsPomodoroOpen(false); setActivePomodoroTask(null); }}
+        onLogFocusTime={handleLogFocusTime}
       />
 
       {/* MONTHLY DAY PLANNED WORK POPUP MODAL */}
@@ -494,6 +770,79 @@ export function TodoModule() {
           </div>
         </div>
       )}
+
+      {/* TOP HEADER: Productivity Velocity & Export Controls */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800/80 rounded-2xl p-4 shadow-2xs">
+        <div className="flex items-center gap-4">
+          <div className="p-3 bg-violet-500/10 text-violet-600 dark:text-violet-400 rounded-2xl flex items-center justify-center shrink-0">
+            <Sparkles size={22} />
+          </div>
+          <div>
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-zinc-900 dark:text-zinc-100">Task Planner & Focus Engine</h2>
+              {statsData.streakDays !== undefined && statsData.streakDays > 0 && (
+                <span className="flex items-center gap-1 text-[11px] font-extrabold bg-gradient-to-r from-orange-500/10 to-amber-500/10 text-orange-600 dark:text-orange-400 border border-orange-500/20 px-2 py-0.5 rounded-full">
+                  <Flame size={12} className="text-orange-500 animate-pulse" />
+                  {statsData.streakDays}-Day Streak!
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {tasks.filter(t => !t.completed).length} open tasks • {completedTodayCount} completed today • {statsData.totalTimeSpentMinutes || 0}m focus logged
+            </p>
+          </div>
+        </div>
+
+        {/* 7-Day Completion Velocity Heatmap Strip */}
+        <div className="flex items-center gap-3 bg-zinc-50 dark:bg-zinc-950/60 border border-zinc-200 dark:border-zinc-800/80 px-3 py-2 rounded-xl">
+          <div className="text-[10px] font-mono font-bold uppercase text-zinc-400 shrink-0">
+            7-Day Activity
+          </div>
+          <div className="flex items-end gap-1.5 h-7">
+            {statsData.last7DaysCompleted ? (
+              Object.entries(statsData.last7DaysCompleted).map(([d, cnt]) => {
+                const heightPct = Math.min(100, Math.max(15, cnt * 25));
+                return (
+                  <div key={d} className="flex flex-col items-center group/bar relative">
+                    <div 
+                      className={`w-3.5 rounded-xs transition-all ${
+                        cnt > 0 ? 'bg-violet-600 dark:bg-violet-500' : 'bg-zinc-200 dark:bg-zinc-800'
+                      }`}
+                      style={{ height: `${heightPct}%` }}
+                    />
+                    {/* Tooltip */}
+                    <div className="absolute bottom-full mb-1 hidden group-hover/bar:block bg-zinc-900 text-white text-[9px] px-1.5 py-0.5 rounded whitespace-nowrap z-20 font-mono">
+                      {d}: {cnt} done
+                    </div>
+                  </div>
+                );
+              })
+            ) : (
+              <span className="text-[10px] text-zinc-400">Loading velocity...</span>
+            )}
+          </div>
+
+          <div className="h-6 w-px bg-zinc-200 dark:bg-zinc-800 mx-1" />
+
+          {/* Export Dropdown */}
+          <div className="flex items-center gap-1.5">
+            <button
+              onClick={handleExportCSV}
+              className="px-2 py-1 text-[10px] font-semibold bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-lg transition-colors flex items-center gap-1"
+              title="Export all tasks to CSV format"
+            >
+              <Download size={11} /> CSV
+            </button>
+            <button
+              onClick={handleExportICS}
+              className="px-2 py-1 text-[10px] font-semibold bg-zinc-200 dark:bg-zinc-800 hover:bg-zinc-300 dark:hover:bg-zinc-700 text-zinc-700 dark:text-zinc-300 rounded-lg transition-colors flex items-center gap-1"
+              title="Export to iCal (.ics) format"
+            >
+              <Calendar size={11} /> iCal
+            </button>
+          </div>
+        </div>
+      </div>
 
       {/* Main Todoist Grid Layout */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-6 min-h-[600px]">
@@ -650,504 +999,544 @@ export function TodoModule() {
               
               <div className="w-full bg-zinc-200 dark:bg-zinc-800 h-2 rounded-full overflow-hidden">
                 <div 
-                  className="bg-gradient-to-r from-amber-500 to-amber-400 h-full rounded-full transition-all duration-500"
+                  className="bg-gradient-to-r from-amber-500 to-rose-500 h-full rounded-full transition-all duration-500"
                   style={{ width: `${goalPct}%` }}
                 />
               </div>
-              <p className="text-[10px] text-zinc-400">Streak: 4 days in a row! 🔥</p>
-            </div>
 
+              <p className="text-[10px] text-zinc-400 text-center">
+                {goalPct >= 100 ? '🎉 Daily goal smashed!' : `${dailyGoal - completedTodayCount} more task(s) to reach goal.`}
+              </p>
+            </div>
           </div>
         )}
 
-        {/* RIGHT MAIN TASKS AREA (Spans 12 cols in Weekly/Monthly mode, 9 cols in List/Board) */}
-        <div className={hideInternalSidebar ? 'md:col-span-12 space-y-6' : 'md:col-span-9 space-y-6'}>
+        {/* RIGHT TODOIST WORKSPACE CONTENT */}
+        <div className={`${hideInternalSidebar ? 'col-span-12' : 'md:col-span-9'} space-y-4`}>
           
-          {/* Header & 4 View Mode Controls (List | Board | Weekly | Monthly) */}
-          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 shadow-2xs flex flex-wrap justify-between items-center gap-4">
-            <div>
-              <h3 className="text-xl font-extrabold tracking-tight text-zinc-900 dark:text-white capitalize flex items-center gap-2">
-                {activeView === 'today' ? <Sun className="text-emerald-500" size={20} /> :
-                 activeView === 'upcoming' ? <Calendar className="text-violet-500" size={20} /> :
-                 activeView === 'inbox' ? <Inbox className="text-blue-500" size={20} /> :
-                 <Hash className="text-violet-500" size={20} />}
-                {activeView} View
+          {/* HEADER BAR: View Title & Layout Switcher */}
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
+            
+            <div className="flex items-center gap-3">
+              <h3 className="text-base font-bold text-zinc-900 dark:text-zinc-100 capitalize flex items-center gap-2">
+                {activeView === 'today' && <Sun className="text-emerald-500" size={18} />}
+                {activeView === 'upcoming' && <Calendar className="text-violet-500" size={18} />}
+                {activeView === 'inbox' && <Inbox className="text-blue-500" size={18} />}
+                {activeView} Tasks
               </h3>
-              <p className="text-xs text-zinc-400 mt-0.5">
-                {filteredTasks.length} task{filteredTasks.length !== 1 ? 's' : ''} listed
-              </p>
+              <span className="text-xs bg-zinc-100 dark:bg-zinc-800 text-zinc-500 dark:text-zinc-400 font-mono font-bold px-2 py-0.5 rounded-full">
+                {filteredTasks.length}
+              </span>
             </div>
 
-            {/* Layout Toggle Selector: List / Board / Weekly / Monthly */}
-            <div className="flex items-center gap-2">
-              <div className="flex bg-zinc-100 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl p-1">
+            {/* Controls Bar: Layout Selector & Filter Toggle */}
+            <div className="flex items-center gap-2 self-end sm:self-auto">
+              
+              {/* Layout Mode Segmented Control */}
+              <div className="bg-zinc-100 dark:bg-zinc-950 p-1 rounded-xl flex items-center gap-1 border border-zinc-200 dark:border-zinc-800">
                 <button
                   onClick={() => setLayoutMode('list')}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                     layoutMode === 'list' 
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-2xs font-bold' 
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                      ? 'bg-white dark:bg-zinc-800 text-violet-600 dark:text-violet-400 shadow-xs' 
+                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                   }`}
                   title="List View"
                 >
-                  <List size={14} /> List
+                  <List size={14} /> <span className="hidden sm:inline">List</span>
                 </button>
                 <button
                   onClick={() => setLayoutMode('board')}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                     layoutMode === 'board' 
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-2xs font-bold' 
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                      ? 'bg-white dark:bg-zinc-800 text-violet-600 dark:text-violet-400 shadow-xs' 
+                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                   }`}
-                  title="Kanban Board View"
+                  title="Board View"
                 >
-                  <LayoutGrid size={14} /> Board
+                  <LayoutGrid size={14} /> <span className="hidden sm:inline">Board</span>
                 </button>
                 <button
                   onClick={() => setLayoutMode('weekly')}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                     layoutMode === 'weekly' 
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-2xs font-bold' 
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                      ? 'bg-white dark:bg-zinc-800 text-violet-600 dark:text-violet-400 shadow-xs' 
+                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                   }`}
-                  title="Weekly 7-Day View"
+                  title="Weekly Planner View"
                 >
-                  <CalendarDays size={14} /> Weekly
+                  <CalendarDays size={14} /> <span className="hidden sm:inline">Weekly</span>
                 </button>
                 <button
                   onClick={() => setLayoutMode('monthly')}
-                  className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-all ${
+                  className={`flex items-center gap-1.5 px-3 py-1 rounded-lg text-xs font-semibold transition-all ${
                     layoutMode === 'monthly' 
-                      ? 'bg-white dark:bg-zinc-800 text-zinc-900 dark:text-white shadow-2xs font-bold' 
-                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'
+                      ? 'bg-white dark:bg-zinc-800 text-violet-600 dark:text-violet-400 shadow-xs' 
+                      : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-100'
                   }`}
                   title="Monthly Calendar View"
                 >
-                  <CalendarRange size={14} /> Monthly
+                  <CalendarRange size={14} /> <span className="hidden sm:inline">Monthly</span>
                 </button>
               </div>
 
+              {/* Advanced Filter Toggle Button */}
               <button
-                onClick={() => { setQuickAddDateOverride(undefined); setShowQuickAdd(true); }}
-                className="flex items-center gap-1.5 bg-violet-600 hover:bg-violet-700 text-white px-3.5 py-1.5 rounded-xl text-xs font-semibold shadow-xs"
+                onClick={() => setShowFilters(!showFilters)}
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+                  showFilters || activeFilterCount > 0
+                    ? 'bg-violet-50 dark:bg-violet-500/10 border-violet-500 text-violet-600 dark:text-violet-400'
+                    : 'bg-white dark:bg-zinc-900 border-zinc-200 dark:border-zinc-800 text-zinc-600 dark:text-zinc-400 hover:bg-zinc-50'
+                }`}
               >
-                <Plus size={14} /> Add Task
+                <SlidersHorizontal size={14} />
+                <span className="hidden md:inline">Filters</span>
+                {activeFilterCount > 0 && (
+                  <span className="bg-violet-600 text-white font-bold text-[9px] h-4 w-4 rounded-full flex items-center justify-center">
+                    {activeFilterCount}
+                  </span>
+                )}
               </button>
             </div>
+
           </div>
 
-          {/* 🔔 Notification Permission Banner */}
-          {typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default' && (
-            <div className="bg-violet-500/8 border border-violet-500/20 p-3.5 rounded-2xl flex items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2.5 text-violet-700 dark:text-violet-300">
-                <Bell size={16} className="text-violet-500 shrink-0" />
-                <span className="font-semibold">Enable browser notifications to get task reminders directly on your desktop.</span>
-              </div>
-              <button
-                onClick={() => Notification.requestPermission()}
-                className="shrink-0 bg-violet-600 hover:bg-violet-700 text-white px-3 py-1.5 rounded-xl text-[11px] font-bold transition-all"
-              >
-                Enable Reminders 🔔
-              </button>
-            </div>
-          )}
-
-          {/* 🎛️ Advanced Filter Bar */}
-          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl px-4 py-3 shadow-2xs">
-            <div className="flex items-center gap-3 flex-wrap">
-              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-zinc-400">
-                <SlidersHorizontal size={13} />
-                Filters
+          {/* ADVANCED FILTER TOOLBAR */}
+          {showFilters && (
+            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 space-y-3 shadow-2xs animate-in fade-in duration-150">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-1.5">
+                  <Filter size={14} className="text-violet-500" /> Filter Tasks
+                </span>
                 {activeFilterCount > 0 && (
-                  <span className="bg-violet-500 text-white px-1.5 py-0.5 rounded-full font-bold">{activeFilterCount}</span>
+                  <button
+                    onClick={() => { setFilterPriority('all'); setFilterLabel('all'); setFilterStatus('all'); setFilterDue('all'); }}
+                    className="text-[11px] font-semibold text-rose-500 hover:underline flex items-center gap-1"
+                  >
+                    <X size={12} /> Clear all filters
+                  </button>
                 )}
               </div>
 
-              {/* Priority Filter */}
-              <select
-                value={filterPriority}
-                onChange={(e) => setFilterPriority(e.target.value)}
-                className={`text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer transition-all ${
-                  filterPriority !== 'all'
-                    ? 'bg-red-500/10 border-red-500/30 text-red-600 dark:text-red-400'
-                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-500'
-                }`}
-              >
-                <option value="all">🚩 All Priorities</option>
-                <option value="P1">🔴 P1 – Urgent</option>
-                <option value="P2">🟠 P2 – High</option>
-                <option value="P3">🔵 P3 – Medium</option>
-                <option value="P4">⚪ P4 – Normal</option>
-              </select>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-zinc-400">Priority</label>
+                  <select
+                    value={filterPriority}
+                    onChange={(e) => setFilterPriority(e.target.value)}
+                    className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="all">All Priorities</option>
+                    <option value="P1">P1 - High</option>
+                    <option value="P2">P2 - Medium</option>
+                    <option value="P3">P3 - Low</option>
+                    <option value="P4">P4 - None</option>
+                  </select>
+                </div>
 
-              {/* Status Filter */}
-              <select
-                value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value)}
-                className={`text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer transition-all ${
-                  filterStatus !== 'all'
-                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-600 dark:text-emerald-400'
-                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-500'
-                }`}
-              >
-                <option value="all">✅ All Status</option>
-                <option value="pending">⏳ Pending</option>
-                <option value="done">✔️ Done</option>
-              </select>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-zinc-400">Status</label>
+                  <select
+                    value={filterStatus}
+                    onChange={(e) => setFilterStatus(e.target.value)}
+                    className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="all">All Tasks</option>
+                    <option value="pending">Open / Pending</option>
+                    <option value="done">Completed</option>
+                  </select>
+                </div>
 
-              {/* Due Date Filter */}
-              <select
-                value={filterDue}
-                onChange={(e) => setFilterDue(e.target.value)}
-                className={`text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer transition-all ${
-                  filterDue !== 'all'
-                    ? 'bg-blue-500/10 border-blue-500/30 text-blue-600 dark:text-blue-400'
-                    : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-500'
-                }`}
-              >
-                <option value="all">📅 All Dates</option>
-                <option value="today">📍 Due Today</option>
-                <option value="thisweek">📆 This Week</option>
-                <option value="overdue">🚨 Overdue</option>
-                <option value="nodate">📭 No Date</option>
-              </select>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-zinc-400">Due Date</label>
+                  <select
+                    value={filterDue}
+                    onChange={(e) => setFilterDue(e.target.value)}
+                    className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="all">Any Date</option>
+                    <option value="today">Due Today</option>
+                    <option value="overdue">Overdue</option>
+                    <option value="thisweek">Due Next 7 Days</option>
+                    <option value="nodate">No Date Set</option>
+                  </select>
+                </div>
 
-              {/* Label Filter (from sidebar but also accessible here) */}
-              {allLabels.length > 0 && (
-                <select
-                  value={filterLabel}
-                  onChange={(e) => setFilterLabel(e.target.value)}
-                  className={`text-[11px] font-semibold px-2.5 py-1.5 rounded-xl border focus:outline-none cursor-pointer transition-all ${
-                    filterLabel !== 'all'
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-600 dark:text-amber-400'
-                      : 'bg-zinc-50 dark:bg-zinc-950 border-zinc-200 dark:border-zinc-800 text-zinc-500'
-                  }`}
-                >
-                  <option value="all">🏷️ All Labels</option>
-                  {allLabels.map(l => <option key={l} value={l}>@{l}</option>)}
-                </select>
-              )}
-
-              {/* Clear All Filters */}
-              {activeFilterCount > 0 && (
-                <button
-                  onClick={() => { setFilterPriority('all'); setFilterLabel('all'); setFilterStatus('all'); setFilterDue('all'); }}
-                  className="text-[11px] text-rose-500 hover:text-rose-600 font-semibold flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-rose-500/20 bg-rose-500/5 transition-all"
-                >
-                  <X size={12} /> Clear All
-                </button>
-              )}
-
-              <span className="ml-auto text-[11px] text-zinc-400 font-mono">{filteredTasks.length} task{filteredTasks.length !== 1 ? 's' : ''}</span>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold uppercase text-zinc-400">Label Tag</label>
+                  <select
+                    value={filterLabel}
+                    onChange={(e) => setFilterLabel(e.target.value)}
+                    className="w-full bg-zinc-50 dark:bg-zinc-950 border border-zinc-200 dark:border-zinc-800 rounded-xl px-2.5 py-1.5 text-xs text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+                  >
+                    <option value="all">All Labels</option>
+                    {allLabels.map(lbl => (
+                      <option key={lbl} value={lbl}>@{lbl}</option>
+                    ))}
+                  </select>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
 
-          {/* Render Active Layout View */}
-
-          {loading ? (
-            <div className="flex flex-col items-center justify-center h-64 text-zinc-400">
-              <div className="animate-spin rounded-full h-7 w-7 border-t-2 border-b-2 border-violet-500 mb-2"></div>
-              <p className="text-xs font-medium">Loading tasks...</p>
-            </div>
-          ) : layoutMode === 'list' ? (
-            /* 1. LIST VIEW */
+          {/* VIEW MODE 1: STANDARD LIST VIEW */}
+          {layoutMode === 'list' && (
             <div className="space-y-4">
-
-              {/* ⚠️ OVERDUE SECTION — Only shown in Today view */}
+              
+              {/* OVERDUE TASKS SECTION (Shown only in 'today' view) */}
               {activeView === 'today' && overdueTasks.length > 0 && (
-                <div className="bg-white dark:bg-zinc-900 border border-rose-400/40 dark:border-rose-500/30 rounded-2xl overflow-hidden shadow-2xs">
-                  <div className="flex items-center justify-between px-5 py-3 bg-rose-500/8 dark:bg-rose-500/10 border-b border-rose-400/20">
-                    <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400">
-                      <AlertCircle size={15} />
-                      <span className="text-xs font-bold uppercase tracking-wider">Overdue ({overdueTasks.length})</span>
-                      <span className="text-[10px] font-medium opacity-70">— These tasks are past their due date</span>
+                <div className="bg-rose-500/5 dark:bg-rose-950/20 border border-rose-500/20 rounded-2xl p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 text-rose-600 dark:text-rose-400 font-bold text-xs">
+                      <AlertCircle size={14} />
+                      <span>Overdue Tasks ({overdueTasks.length})</span>
+                    </div>
+
+                    {/* Reschedule Overdue Smart Button */}
+                    <div className="relative">
+                      <button
+                        onClick={() => setShowOverdueRescheduleMenu(!showOverdueRescheduleMenu)}
+                        className="px-2.5 py-1 bg-rose-500/10 text-rose-600 dark:text-rose-400 hover:bg-rose-500/20 rounded-lg text-xs font-semibold transition-all flex items-center gap-1"
+                      >
+                        <span>Reschedule All</span>
+                        <ChevronDown size={12} />
+                      </button>
+
+                      {showOverdueRescheduleMenu && (
+                        <div className="absolute right-0 mt-1 w-44 bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl shadow-xl z-30 py-1 text-xs">
+                          <button
+                            onClick={() => handleRescheduleAllOverdue('today')}
+                            className="w-full text-left px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium"
+                          >
+                            Reschedule to Today
+                          </button>
+                          <button
+                            onClick={() => handleRescheduleAllOverdue('tomorrow')}
+                            className="w-full text-left px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium"
+                          >
+                            Reschedule to Tomorrow
+                          </button>
+                          <button
+                            onClick={() => handleRescheduleAllOverdue('nextweek')}
+                            className="w-full text-left px-3 py-1.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 font-medium"
+                          >
+                            Reschedule to Next Week
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
+
+                  <div className="space-y-2">
                     {overdueTasks.map(task => (
-                      <div key={task.id} className="px-2 py-1">
-                        <TodoistTaskItem
-                          task={task}
-                          onToggleComplete={handleToggleComplete}
-                          onEdit={(t) => { setEditingTask(t); setShowQuickAdd(true); }}
-                          onDelete={handleDeleteTask}
-                          onAddSubtask={handleAddSubtask}
-                          onToggleSubtask={handleToggleSubtask}
-                          projectName={projects.find(p => p.id === task.projectId)?.name}
-                        />
-                      </div>
+                      <TodoistTaskItem
+                        key={task.id}
+                        task={task}
+                        isSelected={selectedTaskIds.includes(task.id!)}
+                        onToggleSelect={handleToggleSelectTask}
+                        onToggleComplete={handleToggleComplete}
+                        onEdit={(t) => { setDetailDrawerTask(t); setIsDrawerOpen(true); }}
+                        onDelete={handleDeleteTask}
+                        onAddSubtask={handleAddSubtask}
+                        onToggleSubtask={handleToggleSubtask}
+                        onStartPomodoro={handleStartPomodoro}
+                        projectName={projects.find(p => p.id === task.projectId)?.name}
+                      />
                     ))}
                   </div>
                 </div>
               )}
 
-              {/* ✅ TODAY'S TASKS */}
-              {filteredTasks.length === 0 ? (
-                <div className="bg-white dark:bg-zinc-900 border border-dashed border-zinc-300 dark:border-zinc-800 rounded-2xl p-12 text-center shadow-2xs">
-                  <CheckCircle2 size={44} className="mx-auto text-emerald-500 mb-3 opacity-60" />
-                  <h4 className="font-bold text-zinc-900 dark:text-white text-base">
-                    {activeView === 'today' ? 'All done for today! 🎉' : 'No tasks here'}
-                  </h4>
-                  <p className="text-xs text-zinc-400 mt-1 max-w-sm mx-auto">Press 'Q' on your keyboard to quickly capture a new task in natural language.</p>
+              {/* MAIN TASK LIST */}
+              {loading ? (
+                <div className="text-center py-12 text-zinc-400 text-xs font-mono">Loading tasks...</div>
+              ) : filteredTasks.length === 0 ? (
+                <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-12 text-center space-y-3">
+                  <CheckCircle2 size={42} className="mx-auto text-emerald-500 opacity-80" />
+                  <h4 className="font-bold text-zinc-900 dark:text-zinc-100 text-sm">All caught up!</h4>
+                  <p className="text-xs text-zinc-400 max-w-sm mx-auto">No tasks match your active view or filter rules. Press <kbd className="px-1.5 py-0.5 bg-zinc-100 dark:bg-zinc-800 rounded text-[10px] font-mono">Q</kbd> to add a new task.</p>
                 </div>
               ) : (
                 <div className="space-y-2">
-                  {filteredTasks.map(task => (
+                  <div className="flex items-center justify-between px-1 text-[11px] font-semibold text-zinc-400">
+                    <button onClick={handleSelectAllInView} className="hover:text-violet-600 text-left">
+                      {selectedTaskIds.length === filteredTasks.length ? 'Deselect All' : 'Select All'}
+                    </button>
+                    <span>{filteredTasks.length} items</span>
+                  </div>
+
+                  {filteredTasks.map((task, idx) => (
                     <TodoistTaskItem
                       key={task.id}
                       task={task}
+                      isSelected={selectedTaskIds.includes(task.id!)}
+                      isFocusedItem={idx === focusedTaskIndex}
+                      onToggleSelect={handleToggleSelectTask}
                       onToggleComplete={handleToggleComplete}
-                      onEdit={(t) => { setEditingTask(t); setShowQuickAdd(true); }}
+                      onEdit={(t) => { setDetailDrawerTask(t); setIsDrawerOpen(true); }}
                       onDelete={handleDeleteTask}
                       onAddSubtask={handleAddSubtask}
                       onToggleSubtask={handleToggleSubtask}
+                      onStartPomodoro={handleStartPomodoro}
                       projectName={projects.find(p => p.id === task.projectId)?.name}
                     />
                   ))}
                 </div>
               )}
             </div>
-          ) : layoutMode === 'board' ? (
-            /* 2. KANBAN BOARD VIEW — Drag & Drop */
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          )}
+
+          {/* VIEW MODE 2: KANBAN BOARD VIEW */}
+          {layoutMode === 'board' && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               {[
-                { status: 'TODO', label: 'To Do', color: 'text-zinc-500', accent: 'bg-zinc-500', ring: 'ring-zinc-400/40', dot: 'bg-zinc-400' },
-                { status: 'IN_PROGRESS', label: 'In Progress', color: 'text-amber-600 dark:text-amber-400', accent: 'bg-amber-500', ring: 'ring-amber-400/40', dot: 'bg-amber-400' },
-                { status: 'DONE', label: 'Done', color: 'text-emerald-600 dark:text-emerald-400', accent: 'bg-emerald-500', ring: 'ring-emerald-400/40', dot: 'bg-emerald-400' },
-              ].map(({ status, label, color, accent, ring, dot }) => {
-                const statusTasks = filteredTasks.filter(t => t.status === status);
-                const isDropTarget = dragOverColumn === status;
+                { id: 'BACKLOG', title: 'Backlog', color: 'border-zinc-400' },
+                { id: 'TODO', title: 'To Do', color: 'border-blue-500' },
+                { id: 'IN_PROGRESS', title: 'In Progress', color: 'border-amber-500' },
+                { id: 'DONE', title: 'Done', color: 'border-emerald-500' }
+              ].map(column => {
+                const colTasks = filteredTasks.filter(t => (t.status || (t.completed ? 'DONE' : 'TODO')) === column.id);
                 return (
                   <div
-                    key={status}
-                    onDragOver={(e) => handleDragOver(e, status)}
+                    key={column.id}
+                    onDragOver={(e) => handleDragOver(e, column.id)}
                     onDragLeave={handleDragLeave}
-                    onDrop={(e) => handleDrop(e, status)}
-                    className={`flex flex-col rounded-2xl border p-4 min-h-[500px] transition-all duration-200 ${
-                      isDropTarget
-                        ? `bg-violet-50 dark:bg-violet-950/30 border-violet-400 dark:border-violet-500 ring-2 ${ring} scale-[1.01]`
-                        : 'bg-zinc-50/60 dark:bg-zinc-900/60 border-zinc-200 dark:border-zinc-800'
+                    onDrop={(e) => handleDropStatus(e, column.id)}
+                    className={`bg-white dark:bg-zinc-900 border-t-4 ${column.color} border border-zinc-200 dark:border-zinc-800 rounded-2xl p-3 flex flex-col space-y-3 min-h-[500px] transition-all ${
+                      dragOverColumn === column.id ? 'bg-violet-500/10 border-violet-500' : ''
                     }`}
                   >
-                    {/* Column Header */}
-                    <div className="flex justify-between items-center pb-3 mb-1 border-b border-zinc-200 dark:border-zinc-800">
-                      <div className="flex items-center gap-2">
-                        <span className={`h-2 w-2 rounded-full ${dot}`}></span>
-                        <h4 className={`font-bold text-xs uppercase tracking-wider ${color}`}>{label}</h4>
-                      </div>
-                      <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${accent}/10 ${color}`}>
-                        {statusTasks.length}
+                    <div className="flex items-center justify-between px-1">
+                      <h4 className="font-bold text-xs text-zinc-900 dark:text-zinc-100">{column.title}</h4>
+                      <span className="text-[10px] bg-zinc-100 dark:bg-zinc-800 text-zinc-500 font-bold px-2 py-0.5 rounded-full">
+                        {colTasks.length}
                       </span>
                     </div>
 
-                    {/* Drop Zone hint */}
-                    {isDropTarget && (
-                      <div className="border-2 border-dashed border-violet-400 dark:border-violet-500 rounded-xl p-3 mb-2 text-center text-xs text-violet-600 dark:text-violet-400 font-semibold bg-violet-500/5">
-                        Drop here to move to <strong>{label}</strong>
-                      </div>
-                    )}
-
-                    {/* Task Cards */}
-                    <div className="flex flex-col gap-2 flex-1">
-                      {statusTasks.length === 0 && !isDropTarget && (
-                        <div className="flex-1 flex items-center justify-center text-zinc-300 dark:text-zinc-700 text-[11px] font-medium text-center border-2 border-dashed border-zinc-200 dark:border-zinc-800 rounded-xl p-4">
-                          No tasks here.<br/>Drag a task to move it.
-                        </div>
-                      )}
-                      {statusTasks.map(t => (
+                    <div className="flex-1 space-y-2 overflow-y-auto">
+                      {colTasks.map(t => (
                         <div
                           key={t.id}
                           draggable
                           onDragStart={() => handleDragStart(t.id!)}
-                          onDragEnd={() => { setDragTaskId(null); setDragOverColumn(null); }}
-                          className={`cursor-grab active:cursor-grabbing transition-all duration-150 rounded-xl ${
-                            dragTaskId === t.id ? 'opacity-40 scale-95 shadow-lg' : 'opacity-100'
-                          }`}
+                          className="cursor-grab active:cursor-grabbing"
                         >
                           <TodoistTaskItem
                             task={t}
+                            isSelected={selectedTaskIds.includes(t.id!)}
+                            onToggleSelect={handleToggleSelectTask}
                             onToggleComplete={handleToggleComplete}
-                            onEdit={(t) => { setEditingTask(t); setShowQuickAdd(true); }}
+                            onEdit={(taskToEdit) => { setDetailDrawerTask(taskToEdit); setIsDrawerOpen(true); }}
                             onDelete={handleDeleteTask}
-                            onAddSubtask={handleAddSubtask}
-                            onToggleSubtask={handleToggleSubtask}
+                            onStartPomodoro={handleStartPomodoro}
                             projectName={projects.find(p => p.id === t.projectId)?.name}
                           />
                         </div>
                       ))}
                     </div>
-
-                    {/* Add Task to this column */}
-                    <button
-                      onClick={() => { setQuickAddDateOverride(undefined); setShowQuickAdd(true); }}
-                      className="mt-3 w-full flex items-center gap-1.5 text-[11px] text-zinc-400 hover:text-violet-600 dark:hover:text-violet-400 border border-dashed border-zinc-200 dark:border-zinc-800 hover:border-violet-400 rounded-xl px-3 py-2 transition-all"
-                    >
-                      <Plus size={13} /> Add task
-                    </button>
                   </div>
                 );
               })}
             </div>
+          )}
 
-          ) : layoutMode === 'weekly' ? (
-            /* 3. REDESIGNED WEEKLY VIEW (7 Full-Width Day Columns) */
+          {/* VIEW MODE 3: WEEKLY PLANNER VIEW */}
+          {layoutMode === 'weekly' && (
             <div className="space-y-4">
-              {/* Week Navigation Header */}
-              <div className="flex justify-between items-center bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 shadow-2xs">
-                <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
-                  <CalendarDays size={16} className="text-violet-600 dark:text-violet-400" />
-                  Week of {currentWeekStart.toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}
-                </span>
-                <div className="flex items-center gap-2">
-                  <button 
-                    onClick={() => navigateWeek('prev')} 
-                    className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <button 
-                    onClick={() => {
-                      const d = new Date();
-                      const day = d.getDay();
-                      const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-                      setCurrentWeekStart(new Date(d.setDate(diff)));
-                    }}
-                    className="px-3 py-1 border border-zinc-200 dark:border-zinc-800 rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                  >
-                    This Week
-                  </button>
-                  <button 
-                    onClick={() => navigateWeek('next')} 
-                    className="p-1.5 border border-zinc-200 dark:border-zinc-800 rounded-xl hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-400"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
+              <div className="flex items-center justify-between bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4">
+                <button
+                  onClick={() => navigateWeek('prev')}
+                  className="p-1.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-white rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1 text-xs font-semibold"
+                >
+                  <ChevronLeft size={16} /> Previous Week
+                </button>
+
+                <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                  <CalendarDays size={16} className="text-violet-500" />
+                  Week of {currentWeekStart.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
+                </h3>
+
+                <button
+                  onClick={() => navigateWeek('next')}
+                  className="p-1.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-white rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1 text-xs font-semibold"
+                >
+                  Next Week <ChevronRight size={16} />
+                </button>
               </div>
 
-              {/* 7 Days Columns Grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-7 gap-3">
+              <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
                 {getWeekDays(currentWeekStart).map(dayDate => {
-                  const dayDateStr = dayDate.toISOString().split('T')[0];
-                  const dayName = dayDate.toLocaleDateString('en-US', { weekday: 'short' });
-                  const formattedDay = dayDate.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
-                  const isToday = dayDateStr === todayStr;
-                  const dayTasks = tasks.filter(t => t.dueDate === dayDateStr);
+                  const dayStr = dayDate.toISOString().split('T')[0];
+                  const dayTasks = tasks.filter(t => t.dueDate === dayStr);
+                  const isToday = dayStr === todayStr;
 
                   return (
-                    <div 
-                      key={dayDateStr}
-                      className={`bg-white dark:bg-zinc-900 border rounded-2xl p-3 flex flex-col min-h-[480px] space-y-3 shadow-2xs ${
-                        isToday ? 'border-violet-500/60 ring-1 ring-violet-500/30' : 'border-zinc-200 dark:border-zinc-800'
-                      }`}
+                    <div
+                      key={dayStr}
+                      onDragOver={(e) => handleDragOver(e, dayStr)}
+                      onDragLeave={handleDragLeave}
+                      onDrop={(e) => handleDropDate(e, dayStr)}
+                      className={`bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800/80 rounded-2xl p-3 flex flex-col space-y-2 min-h-[350px] transition-all ${
+                        isToday ? 'ring-2 ring-violet-500/50 bg-violet-500/5' : ''
+                      } ${dragOverColumn === dayStr ? 'bg-violet-500/20 border-violet-500' : ''}`}
                     >
-                      {/* Day Column Header */}
-                      <div className="flex justify-between items-center pb-2.5 border-b border-zinc-100 dark:border-zinc-800">
-                        <div>
-                          <span className={`text-[10px] font-extrabold uppercase tracking-wider block ${isToday ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-400'}`}>
-                            {dayName}
-                          </span>
-                          <span className="text-xs font-bold text-zinc-900 dark:text-zinc-100">{formattedDay}</span>
-                        </div>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                          isToday ? 'bg-violet-600 text-white' : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400'
-                        }`}>
-                          {dayTasks.length}
+                      <div className="flex justify-between items-center pb-2 border-b border-zinc-100 dark:border-zinc-800">
+                        <span className={`text-xs font-bold ${isToday ? 'text-violet-600 dark:text-violet-400' : 'text-zinc-700 dark:text-zinc-300'}`}>
+                          {dayDate.toLocaleDateString('en-US', { weekday: 'short', day: 'numeric' })}
                         </span>
+                        <button
+                          onClick={() => { setQuickAddDateOverride(dayStr); setShowQuickAdd(true); }}
+                          className="p-1 text-zinc-400 hover:text-violet-600 rounded"
+                          title="Add task for this day"
+                        >
+                          <Plus size={13} />
+                        </button>
                       </div>
 
-                      {/* Redesigned Sleek Cards Container */}
-                      <div className="flex-1 space-y-2 overflow-y-auto max-h-[420px] pr-0.5">
+                      <div className="flex-1 space-y-2 overflow-y-auto">
                         {dayTasks.map(t => (
-                          <div 
-                            key={t.id} 
-                            className={`p-2.5 rounded-xl border bg-zinc-50/80 dark:bg-zinc-950/60 hover:bg-white dark:hover:bg-zinc-900 transition-all space-y-1.5 group ${
-                              t.priority === 'P1' ? 'border-l-4 border-l-rose-500 border-zinc-200 dark:border-zinc-800' :
-                              t.priority === 'P2' ? 'border-l-4 border-l-amber-500 border-zinc-200 dark:border-zinc-800' :
-                              t.priority === 'P3' ? 'border-l-4 border-l-blue-500 border-zinc-200 dark:border-zinc-800' :
-                              'border-l-4 border-l-zinc-400 border-zinc-200 dark:border-zinc-800'
-                            }`}
-                          >
-                            <div className="flex items-start gap-2">
-                              <button
-                                onClick={() => handleToggleComplete(t)}
-                                className={`h-3.5 w-3.5 rounded-full border flex items-center justify-center shrink-0 mt-0.5 ${
-                                  t.completed ? 'bg-zinc-500 border-zinc-500 text-white' : 'border-zinc-400 hover:border-violet-500'
-                                }`}
-                              >
-                                {t.completed && <Check size={8} strokeWidth={3} />}
-                              </button>
-                              <h5 className={`text-xs font-semibold leading-tight flex-1 ${t.completed ? 'line-through text-zinc-400' : 'text-zinc-900 dark:text-zinc-100'}`}>
-                                {t.title}
-                              </h5>
-                            </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-1 text-[9px] text-zinc-400 pt-1 border-t border-zinc-100 dark:border-zinc-800/60">
-                              {t.dueTime && <span className="font-mono text-zinc-500">⏰ {t.dueTime}</span>}
-                              {t.label && <span className="bg-zinc-200 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 px-1.5 py-0.2 rounded">@{t.label}</span>}
-                            </div>
+                          <div key={t.id} draggable onDragStart={() => handleDragStart(t.id!)} className="cursor-grab">
+                            <TodoistTaskItem
+                              task={t}
+                              onToggleComplete={handleToggleComplete}
+                              onEdit={(taskToEdit) => { setDetailDrawerTask(taskToEdit); setIsDrawerOpen(true); }}
+                              onDelete={handleDeleteTask}
+                            />
                           </div>
                         ))}
                       </div>
-
-                      <button
-                        onClick={() => {
-                          setQuickAddDateOverride(dayDateStr);
-                          setShowQuickAdd(true);
-                        }}
-                        className="w-full text-[10px] text-zinc-400 hover:text-violet-600 dark:hover:text-violet-400 border border-dashed border-zinc-200 dark:border-zinc-800 hover:border-violet-500/40 rounded-xl py-1.5 flex items-center justify-center gap-1 font-semibold transition-all"
-                      >
-                        <Plus size={12} /> Add for {dayName}
-                      </button>
                     </div>
                   );
                 })}
               </div>
             </div>
-          ) : (
-            /* 4. REDESIGNED FULL-WIDTH MONTHLY CALENDAR VIEW */
-            <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-5 shadow-2xs space-y-4">
-              <div className="flex justify-between items-center">
-                <h3 className="font-bold text-zinc-900 dark:text-zinc-100 text-sm flex items-center gap-2">
-                  <CalendarRange className="text-violet-600 dark:text-violet-400" size={18} />
-                  {currentMonthDate.toLocaleString('default', { month: 'long', year: 'numeric' })}
+          )}
+
+          {/* VIEW MODE 4: MONTHLY CALENDAR VIEW */}
+          {layoutMode === 'monthly' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4">
+                <button
+                  onClick={() => navigateMonth('prev')}
+                  className="p-1.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-white rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1 text-xs font-semibold"
+                >
+                  <ChevronLeft size={16} /> Previous Month
+                </button>
+
+                <h3 className="font-bold text-sm text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+                  <CalendarRange size={16} className="text-violet-500" />
+                  {currentMonthDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
                 </h3>
-                <div className="flex items-center gap-2">
-                  <button 
-                    onClick={() => navigateMonth('prev')}
-                    className="p-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
-                  >
-                    <ChevronLeft size={16} />
-                  </button>
-                  <button 
-                    onClick={() => setCurrentMonthDate(new Date())}
-                    className="px-3 py-1 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl text-xs font-semibold text-zinc-700 dark:text-zinc-300 transition-colors"
-                  >
-                    This Month
-                  </button>
-                  <button 
-                    onClick={() => navigateMonth('next')}
-                    className="p-1.5 border border-zinc-200 dark:border-zinc-800 hover:bg-zinc-100 dark:hover:bg-zinc-800 rounded-xl text-zinc-500 hover:text-zinc-900 dark:hover:text-white transition-colors"
-                  >
-                    <ChevronRight size={16} />
-                  </button>
-                </div>
+
+                <button
+                  onClick={() => navigateMonth('next')}
+                  className="p-1.5 text-zinc-500 hover:text-zinc-900 dark:hover:text-white rounded-lg hover:bg-zinc-100 dark:hover:bg-zinc-800 flex items-center gap-1 text-xs font-semibold"
+                >
+                  Next Month <ChevronRight size={16} />
+                </button>
               </div>
 
-              <div className="grid grid-cols-7 gap-px bg-zinc-200 dark:bg-zinc-800 rounded-xl overflow-hidden border border-zinc-200 dark:border-zinc-800">
-                {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map(d => (
-                  <div key={d} className="bg-zinc-50 dark:bg-zinc-950 py-2.5 text-center text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
-                    {d}
-                  </div>
-                ))}
-                {renderMonthlyCalendar()}
+              <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl overflow-hidden p-2">
+                <div className="grid grid-cols-7 gap-1 text-center py-2 text-[11px] font-bold text-zinc-400 border-b border-zinc-200 dark:border-zinc-800 mb-1">
+                  <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+                </div>
+                <div className="grid grid-cols-7 gap-1">
+                  {renderMonthlyCalendar()}
+                </div>
               </div>
             </div>
           )}
 
         </div>
-
       </div>
+
+      {/* FLOATING MULTI-SELECT BATCH OPERATIONS TOOLBAR */}
+      {selectedTaskIds.length > 0 && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-40 bg-zinc-900 text-white border border-zinc-700/80 px-4 py-2.5 rounded-2xl shadow-2xl flex items-center gap-4 animate-in slide-in-from-bottom duration-200">
+          <span className="text-xs font-bold text-violet-400 font-mono">
+            {selectedTaskIds.length} task(s) selected
+          </span>
+
+          <div className="h-4 w-px bg-zinc-700" />
+
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleBatchComplete}
+              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"
+            >
+              <CheckCircle2 size={13} /> Complete
+            </button>
+
+            <button
+              onClick={() => handleBatchChangePriority('P1')}
+              className="px-2.5 py-1 bg-rose-500/20 text-rose-400 hover:bg-rose-500/30 text-xs font-semibold rounded-lg border border-rose-500/30"
+            >
+              Set P1
+            </button>
+
+            <button
+              onClick={() => handleBatchChangePriority('P2')}
+              className="px-2.5 py-1 bg-amber-500/20 text-amber-400 hover:bg-amber-500/30 text-xs font-semibold rounded-lg border border-amber-500/30"
+            >
+              Set P2
+            </button>
+
+            <div className="relative">
+              <button
+                onClick={() => setShowBatchRescheduleMenu(!showBatchRescheduleMenu)}
+                className="px-3 py-1 bg-zinc-800 hover:bg-zinc-700 text-xs font-semibold rounded-lg flex items-center gap-1"
+              >
+                <Calendar size={13} /> Reschedule
+              </button>
+
+              {showBatchRescheduleMenu && (
+                <div className="absolute bottom-full mb-2 left-0 w-40 bg-zinc-800 border border-zinc-700 rounded-xl shadow-xl py-1 text-xs text-zinc-100 z-50">
+                  <button
+                    onClick={() => handleBatchReschedule(todayStr)}
+                    className="w-full text-left px-3 py-1.5 hover:bg-zinc-700 font-medium"
+                  >
+                    Today
+                  </button>
+                  <button
+                    onClick={() => {
+                      const tom = new Date(); tom.setDate(tom.getDate() + 1);
+                      handleBatchReschedule(tom.toISOString().split('T')[0]);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-zinc-700 font-medium"
+                  >
+                    Tomorrow
+                  </button>
+                  <button
+                    onClick={() => {
+                      const nextWk = new Date(); nextWk.setDate(nextWk.getDate() + 7);
+                      handleBatchReschedule(nextWk.toISOString().split('T')[0]);
+                    }}
+                    className="w-full text-left px-3 py-1.5 hover:bg-zinc-700 font-medium"
+                  >
+                    Next Week
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <button
+              onClick={handleBatchDelete}
+              className="px-3 py-1 bg-rose-600/20 text-rose-400 hover:bg-rose-600/30 border border-rose-500/30 text-xs font-semibold rounded-lg flex items-center gap-1 transition-colors"
+            >
+              <Trash2 size={13} /> Delete
+            </button>
+          </div>
+
+          <button
+            onClick={() => setSelectedTaskIds([])}
+            className="p-1 text-zinc-400 hover:text-white rounded-lg"
+            title="Clear selection"
+          >
+            <X size={16} />
+          </button>
+        </div>
+      )}
+
     </div>
   );
 }

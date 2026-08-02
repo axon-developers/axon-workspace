@@ -66,11 +66,48 @@ public class TodoController {
         long dueToday = tasks.stream().filter(t -> !t.isCompleted() && today.equals(t.getDueDate())).count();
         long highPriority = tasks.stream().filter(t -> !t.isCompleted() && "P1".equalsIgnoreCase(t.getPriority())).count();
 
+        long completedToday = tasks.stream().filter(t -> t.isCompleted() && ((t.getCompletedAt() != null && t.getCompletedAt().startsWith(today)) || today.equals(t.getDueDate()))).count();
+        int totalTimeSpent = tasks.stream().filter(t -> t.getTimeSpentMinutes() != null).mapToInt(Task::getTimeSpentMinutes).sum();
+
+        // Calculate 7-day completion count history
+        java.util.Map<String, Integer> last7DaysCompleted = new java.util.LinkedHashMap<>();
+        java.time.LocalDate now = java.time.LocalDate.now();
+        for (int i = 6; i >= 0; i--) {
+            String dateStr = now.minusDays(i).toString();
+            long count = tasks.stream()
+                    .filter(t -> t.isCompleted() && ((t.getCompletedAt() != null && t.getCompletedAt().startsWith(dateStr)) || dateStr.equals(t.getDueDate())))
+                    .count();
+            last7DaysCompleted.put(dateStr, (int) count);
+        }
+
+        // Streak calculation
+        int streak = 0;
+        java.time.LocalDate checkDate = now;
+        while (true) {
+            String dStr = checkDate.toString();
+            long count = tasks.stream()
+                    .filter(t -> t.isCompleted() && ((t.getCompletedAt() != null && t.getCompletedAt().startsWith(dStr)) || dStr.equals(t.getDueDate())))
+                    .count();
+            if (count > 0) {
+                streak++;
+                checkDate = checkDate.minusDays(1);
+            } else if (checkDate.equals(now)) {
+                // If nothing completed today yet, check yesterday to keep streak active
+                checkDate = checkDate.minusDays(1);
+            } else {
+                break;
+            }
+        }
+
         java.util.Map<String, Object> stats = new java.util.HashMap<>();
         stats.put("totalOpen", totalOpen);
         stats.put("overdueCount", overdue);
         stats.put("dueTodayCount", dueToday);
         stats.put("highPriorityCount", highPriority);
+        stats.put("completedToday", completedToday);
+        stats.put("totalTimeSpentMinutes", totalTimeSpent);
+        stats.put("streakDays", streak);
+        stats.put("last7DaysCompleted", last7DaysCompleted);
         return stats;
     }
 }

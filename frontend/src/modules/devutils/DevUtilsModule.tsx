@@ -1,15 +1,17 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { apiFetch } from '../../lib/api';
+import { useToast } from '../../lib/ToastContext';
 import {
   Wrench, Copy, Check, Hash, RefreshCw, Key, FileText, Code2, Layers,
-  Table, ShieldCheck, Clock, Globe, ArrowRightLeft, AlignLeft, Sparkles,
+  Table, ShieldCheck, ShieldAlert, Clock, Globe, ArrowRightLeft, AlignLeft, Sparkles,
   Download, Upload, Eye, Search, AlertCircle, CheckCircle2, FileCode, Play,
-  Plus, Trash2, Edit2, Cpu, HelpCircle, Terminal
+  Plus, Trash2, Edit2, Cpu, HelpCircle, Terminal, Send, Split, Database, Bookmark
 } from 'lucide-react';
 
-type DevUtilsTab = 'uuid' | 'jsonyaml' | 'xml' | 'jwt' | 'csv' | 'prettify' | 'cert' | 'epoch' | 'url';
+type DevUtilsTab = 'uuid' | 'jsonyaml' | 'xml' | 'jwt' | 'csv' | 'prettify' | 'cert' | 'epoch' | 'url' | 'apiplay' | 'curl' | 'diff' | 'regex' | 'cron' | 'sql' | 'snippets';
 
 export const DevUtilsModule: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<DevUtilsTab>('uuid');
+  const [activeTab, setActiveTab] = useState<DevUtilsTab>('apiplay');
 
   return (
     <div className="w-full h-full flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950">
@@ -28,6 +30,13 @@ export const DevUtilsModule: React.FC = () => {
         {/* Tool Selector Tabs */}
         <div className="flex items-center gap-1 overflow-x-auto pb-0.5 scrollbar-none text-xs font-semibold">
           {[
+            { id: 'apiplay'  as DevUtilsTab, label: 'API Playground', icon: Send },
+            { id: 'curl'     as DevUtilsTab, label: 'cURL Converter', icon: Terminal },
+            { id: 'diff'     as DevUtilsTab, label: 'Diff Viewer',    icon: Split },
+            { id: 'regex'    as DevUtilsTab, label: 'Regex Tester',   icon: Search },
+            { id: 'cron'     as DevUtilsTab, label: 'Cron Builder',   icon: Clock },
+            { id: 'sql'      as DevUtilsTab, label: 'SQL Prettifier', icon: Database },
+            { id: 'snippets' as DevUtilsTab, label: 'Snippet Vault',  icon: Bookmark },
             { id: 'uuid'     as DevUtilsTab, label: 'UUID & Hash',    icon: Hash },
             { id: 'jsonyaml' as DevUtilsTab, label: 'JSON / YAML',    icon: ArrowRightLeft },
             { id: 'xml'      as DevUtilsTab, label: 'XML Parser',     icon: FileCode },
@@ -53,6 +62,13 @@ export const DevUtilsModule: React.FC = () => {
 
       {/* Main Tool Content Workspace */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        {activeTab === 'apiplay'  && <ApiPlaygroundTool />}
+        {activeTab === 'curl'     && <CurlConverterTool />}
+        {activeTab === 'diff'     && <CodeDiffTool />}
+        {activeTab === 'regex'    && <RegexTesterTool />}
+        {activeTab === 'cron'     && <CronGeneratorTool />}
+        {activeTab === 'sql'      && <SqlFormatterTool />}
+        {activeTab === 'snippets' && <SnippetVaultTool />}
         {activeTab === 'uuid'     && <UuidHashTool />}
         {activeTab === 'jsonyaml' && <JsonYamlTool />}
         {activeTab === 'xml'      && <XmlTool />}
@@ -1025,6 +1041,803 @@ const UrlTool: React.FC = () => {
             </div>
           ))}
         </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── 10. API PLAYGROUND (POSTMAN LITE) ───────────────────────────────────────
+
+const ApiPlaygroundTool: React.FC = () => {
+  const [method, setMethod] = useState<'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'>('GET');
+  const [url, setUrl] = useState('http://localhost:8080/api/todo/tasks');
+  const [headersText, setHeadersText] = useState('Content-Type: application/json');
+  const [bodyText, setBodyText] = useState('{\n  "title": "New Task from API Playground",\n  "priority": "P1"\n}');
+  const [ignoreSslErrors, setIgnoreSslErrors] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [response, setResponse] = useState<any>(null);
+
+  const handleSend = async (overrideSslBypass?: boolean) => {
+    setLoading(true);
+    setResponse(null);
+
+    const useSslBypass = overrideSslBypass !== undefined ? overrideSslBypass : ignoreSslErrors;
+    if (overrideSslBypass !== undefined) {
+      setIgnoreSslErrors(overrideSslBypass);
+    }
+
+    // Parse headers
+    const headersMap: Record<string, string> = {};
+    headersText.split('\n').forEach(line => {
+      const idx = line.indexOf(':');
+      if (idx > 0) {
+        const k = line.substring(0, idx).trim();
+        const v = line.substring(idx + 1).trim();
+        if (k) headersMap[k] = v;
+      }
+    });
+
+    try {
+      const res = await apiFetch<any>('/devutils/proxy', {
+        method: 'POST',
+        body: JSON.stringify({
+          method,
+          url,
+          headers: headersMap,
+          body: (method === 'POST' || method === 'PUT' || method === 'PATCH') ? bodyText : undefined,
+          ignoreSslErrors: useSslBypass
+        })
+      });
+      setResponse(res);
+    } catch (e: any) {
+      setResponse({ statusCode: 500, error: e.message || 'Request failed' });
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Send className="text-violet-500" size={18} />
+          <div>
+            <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">REST API Playground</h3>
+            <p className="text-[10px] text-zinc-400">Execute HTTP requests & test APIs locally without CORS errors</p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIgnoreSslErrors(!ignoreSslErrors)}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border transition-all ${
+            ignoreSslErrors
+              ? 'bg-amber-500/10 text-amber-600 border-amber-500/30'
+              : 'bg-zinc-100 dark:bg-zinc-800 text-zinc-600 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700'
+          }`}
+          title="Toggle SSL Certificate Verification Mode"
+        >
+          {ignoreSslErrors ? <ShieldAlert size={14} className="text-amber-500" /> : <ShieldCheck size={14} className="text-emerald-500" />}
+          <span>{ignoreSslErrors ? 'SSL Verification: OFF' : 'SSL Verification: ON'}</span>
+        </button>
+      </div>
+
+      {/* URL & Method Bar */}
+      <div className="flex items-center gap-2 bg-white dark:bg-zinc-900 p-2 rounded-2xl border border-zinc-200 dark:border-zinc-800 shadow-sm">
+        <select
+          value={method}
+          onChange={(e) => setMethod(e.target.value as any)}
+          className={`px-3 py-2 text-xs font-bold font-mono rounded-xl border focus:outline-none ${
+            method === 'GET' ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/30' :
+            method === 'POST' ? 'bg-blue-500/10 text-blue-600 border-blue-500/30' :
+            method === 'PUT' ? 'bg-amber-500/10 text-amber-600 border-amber-500/30' :
+            method === 'DELETE' ? 'bg-rose-500/10 text-rose-600 border-rose-500/30' : 'bg-purple-500/10 text-purple-600 border-purple-500/30'
+          }`}
+        >
+          <option value="GET">GET</option>
+          <option value="POST">POST</option>
+          <option value="PUT">PUT</option>
+          <option value="DELETE">DELETE</option>
+          <option value="PATCH">PATCH</option>
+        </select>
+
+        <input
+          type="text"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="http://localhost:8080/api/..."
+          className="flex-1 px-3 py-2 text-xs font-mono rounded-xl border border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+        />
+
+        <button
+          onClick={() => handleSend()}
+          disabled={loading}
+          className="px-5 py-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white rounded-xl text-xs font-bold transition-all shadow-md flex items-center gap-1.5 shrink-0"
+        >
+          <Send size={14} />
+          {loading ? 'Sending...' : 'Send'}
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {/* Left: Headers & Body Inputs */}
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <label className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider">Headers (Key: Value per line)</label>
+            <textarea
+              rows={3}
+              value={headersText}
+              onChange={e => setHeadersText(e.target.value)}
+              className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500 resize-none"
+            />
+          </div>
+
+          {(method === 'POST' || method === 'PUT' || method === 'PATCH') && (
+            <div className="space-y-1">
+              <label className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider">Request Body (JSON / Raw)</label>
+              <textarea
+                rows={8}
+                value={bodyText}
+                onChange={e => setBodyText(e.target.value)}
+                className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500 resize-none"
+              />
+            </div>
+          )}
+        </div>
+
+        {/* Right: Response Inspector */}
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold uppercase text-zinc-400 tracking-wider">Response</label>
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 min-h-[250px] space-y-3 shadow-sm">
+            {loading ? (
+              <div className="text-center py-16 text-zinc-400 text-xs font-mono animate-pulse">Executing HTTP request...</div>
+            ) : response ? (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between border-b border-zinc-100 dark:border-zinc-800 pb-2">
+                  <span className={`px-2.5 py-0.5 rounded-full text-xs font-bold font-mono ${
+                    response.statusCode >= 200 && response.statusCode < 300 ? 'bg-emerald-500/10 text-emerald-600' :
+                    response.statusCode >= 400 ? 'bg-rose-500/10 text-rose-600' : 'bg-amber-500/10 text-amber-600'
+                  }`}>
+                    {response.statusCode} {response.statusText}
+                  </span>
+
+                  <span className="text-[11px] font-mono text-zinc-400">
+                    ⏱️ {response.latencyMs} ms
+                  </span>
+                </div>
+
+                {response.isSslError ? (
+                  <div className="p-3.5 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-1.5 text-amber-600 font-bold">
+                        <ShieldAlert size={16} />
+                        <span>Postman/Insomnia SSL Error Diagnosis</span>
+                      </div>
+                      <button
+                        onClick={() => handleSend(true)}
+                        className="px-2.5 py-1 bg-amber-500 hover:bg-amber-600 text-white font-bold rounded-lg text-[11px] transition-all shadow-xs"
+                      >
+                        Disable SSL Verification & Retry
+                      </button>
+                    </div>
+                    <pre className="text-[11px] font-mono whitespace-pre-wrap text-amber-700 dark:text-amber-300 bg-amber-500/5 p-2 rounded-lg border border-amber-500/20">
+                      {response.sslDetails || response.error}
+                    </pre>
+                  </div>
+                ) : response.error ? (
+                  <div className="p-3 bg-rose-500/10 text-rose-600 text-xs rounded-xl font-mono">
+                    {response.error}
+                  </div>
+                ) : null}
+
+                <div className="space-y-1">
+                  <span className="text-[10px] font-bold text-zinc-400 uppercase">Response Body</span>
+                  <pre className="p-3 bg-zinc-50 dark:bg-zinc-950 rounded-xl text-xs font-mono overflow-x-auto max-h-[280px] text-zinc-900 dark:text-zinc-100 border border-zinc-200 dark:border-zinc-800">
+                    {(() => {
+                      try {
+                        return JSON.stringify(JSON.parse(response.body), null, 2);
+                      } catch {
+                        return response.body || '(empty response)';
+                      }
+                    })()}
+                  </pre>
+                </div>
+              </div>
+            ) : (
+              <div className="text-center py-16 text-zinc-400 text-xs font-mono">
+                Click Send to execute request and inspect HTTP response.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── 11. cURL TO CODE CONVERTER ───────────────────────────────────────────────
+
+const CurlConverterTool: React.FC = () => {
+  const { showToast } = useToast();
+  const [curlText, setCurlText] = useState(`curl -X POST "http://localhost:8080/api/todo/tasks" \\
+  -H "Content-Type: application/json" \\
+  -d '{"title": "Buy groceries", "priority": "P1"}'`);
+
+  const [targetLang, setTargetLang] = useState<'fetch' | 'python' | 'java' | 'go' | 'node'>('fetch');
+
+  const generatedCode = useMemo(() => {
+    let method = 'GET';
+    const methodMatch = curlText.match(/-X\s+([A-Z]+)/i);
+    if (methodMatch) method = methodMatch[1].toUpperCase();
+    else if (/--data|-d/i.test(curlText)) method = 'POST';
+
+    let url = 'http://localhost:8080/api/endpoint';
+    const urlMatch = curlText.match(/(https?:\/\/[^\s"']+)/);
+    if (urlMatch) url = urlMatch[1];
+
+    let data = '';
+    const dataMatch = curlText.match(/(-d|--data)\s+['"]([^'"]+)['"]/);
+    if (dataMatch) data = dataMatch[2];
+
+    switch (targetLang) {
+      case 'fetch':
+        return `fetch("${url}", {
+  method: "${method}",
+  headers: {
+    "Content-Type": "application/json"
+  }${data ? `,\n  body: JSON.stringify(${data})` : ''}
+})
+.then(res => res.json())
+.then(data => console.log(data));`;
+
+      case 'python':
+        return `import requests
+
+url = "${url}"
+headers = {"Content-Type": "application/json"}
+${data ? `payload = ${data}` : ''}
+
+response = requests.${method.toLowerCase()}(url, headers=headers${data ? `, json=payload` : ''})
+print(response.json())`;
+
+      case 'java':
+        return `HttpClient client = HttpClient.newHttpClient();
+HttpRequest request = HttpRequest.newBuilder()
+    .uri(URI.create("${url}"))
+    .header("Content-Type", "application/json")
+    .${method}(${data ? `HttpRequest.BodyPublishers.ofString("${data.replace(/"/g, '\\"')}")` : 'HttpRequest.BodyPublishers.noBody()'})
+    .build();
+
+HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+System.out.println(response.body());`;
+
+      case 'go':
+        return `package main
+
+import (
+    "bytes"
+    "fmt"
+    "net/http"
+    "io/ioutil"
+)
+
+func main() {
+    url := "${url}"
+    var jsonStr = []byte(\`${data}\`)
+    req, _ := http.NewRequest("${method}", url, bytes.NewBuffer(jsonStr))
+    req.Header.Set("Content-Type", "application/json")
+
+    client := &http.Client{}
+    resp, err := client.Do(req)
+    if err == nil {
+        defer resp.Body.Close()
+        body, _ := ioutil.ReadAll(resp.Body)
+        fmt.Println(string(body))
+    }
+}`;
+
+      case 'node':
+        return `const axios = require('axios');
+
+axios({
+  method: '${method.toLowerCase()}',
+  url: '${url}',
+  headers: { 'Content-Type': 'application/json' },
+  data: ${data || '{}'}
+})
+.then(res => console.log(res.data))
+.catch(err => console.error(err));`;
+    }
+  }, [curlText, targetLang]);
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Terminal className="text-violet-500" size={18} />
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">cURL to Code Converter</h3>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-2">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">cURL Command</label>
+          <textarea
+            rows={10}
+            value={curlText}
+            onChange={e => setCurlText(e.target.value)}
+            placeholder="Paste curl command here..."
+            className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500 resize-none"
+          />
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1 bg-zinc-100 dark:bg-zinc-800 p-1 rounded-xl">
+              {[
+                { id: 'fetch', label: 'JS fetch' },
+                { id: 'python', label: 'Python' },
+                { id: 'java', label: 'Java 11+' },
+                { id: 'go', label: 'Go' },
+                { id: 'node', label: 'Node Axios' }
+              ].map(lang => (
+                <button
+                  key={lang.id}
+                  onClick={() => setTargetLang(lang.id as any)}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-semibold ${
+                    targetLang === lang.id ? 'bg-violet-600 text-white font-bold' : 'text-zinc-500 hover:text-zinc-900'
+                  }`}
+                >
+                  {lang.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              onClick={() => { navigator.clipboard.writeText(generatedCode); showToast('Code copied'); }}
+              className="px-3 py-1 bg-violet-500/10 text-violet-600 dark:text-violet-400 hover:bg-violet-500/20 rounded-lg text-xs font-semibold flex items-center gap-1"
+            >
+              <Copy size={12} /> Copy
+            </button>
+          </div>
+
+          <pre className="p-4 bg-zinc-900 text-zinc-100 rounded-2xl text-xs font-mono overflow-x-auto min-h-[220px] border border-zinc-800">
+            {generatedCode}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── 12. SIDE-BY-SIDE DIFF COMPARATOR ────────────────────────────────────────
+
+const CodeDiffTool: React.FC = () => {
+  const [leftText, setLeftText] = useState('{\n  "name": "Axon App",\n  "version": "1.0.0",\n  "port": 8080\n}');
+  const [rightText, setRightText] = useState('{\n  "name": "Axon Developer Suite",\n  "version": "1.1.0",\n  "port": 8080,\n  "debug": true\n}');
+
+  const leftLines = leftText.split('\n');
+  const rightLines = rightText.split('\n');
+  const maxLines = Math.max(leftLines.length, rightLines.length);
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Split className="text-violet-500" size={18} />
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Side-by-Side Diff Viewer</h3>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-2 gap-4">
+        <div className="space-y-1">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">Original (Left)</label>
+          <textarea
+            rows={6}
+            value={leftText}
+            onChange={e => setLeftText(e.target.value)}
+            className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">Modified (Right)</label>
+          <textarea
+            rows={6}
+            value={rightText}
+            onChange={e => setRightText(e.target.value)}
+            className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+      </div>
+
+      {/* Diff Output Grid */}
+      <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 overflow-x-auto space-y-1 font-mono text-xs shadow-sm">
+        <span className="text-[10px] font-bold text-zinc-400 uppercase block mb-2">Diff Comparison</span>
+        {Array.from({ length: maxLines }).map((_, idx) => {
+          const l = leftLines[idx] || '';
+          const r = rightLines[idx] || '';
+          const isSame = l === r;
+
+          return (
+            <div key={idx} className="grid grid-cols-2 gap-2 text-xs">
+              <div className={`p-1.5 rounded flex items-center gap-2 ${!isSame ? 'bg-rose-500/10 text-rose-600 dark:text-rose-400' : 'bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300'}`}>
+                <span className="text-[10px] text-zinc-400 select-none w-6 text-right">{idx + 1}</span>
+                <span className="truncate">{l || ' '}</span>
+              </div>
+              <div className={`p-1.5 rounded flex items-center gap-2 ${!isSame ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold' : 'bg-zinc-50 dark:bg-zinc-950 text-zinc-700 dark:text-zinc-300'}`}>
+                <span className="text-[10px] text-zinc-400 select-none w-6 text-right">{idx + 1}</span>
+                <span className="truncate">{r || ' '}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+};
+
+// ─── 13. REGEX TESTER & DEBUGGER ─────────────────────────────────────────────
+
+const RegexTesterTool: React.FC = () => {
+  const [pattern, setPattern] = useState('[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}');
+  const [flags, setFlags] = useState('g');
+  const [testText, setTestText] = useState('Contact support@axon.com or dev.team@company.org for assistance.');
+
+  const matches = useMemo(() => {
+    try {
+      const regex = new RegExp(pattern, flags);
+      const res: string[] = [];
+      let m;
+      if (flags.includes('g')) {
+        while ((m = regex.exec(testText)) !== null) {
+          res.push(m[0]);
+          if (m.index === regex.lastIndex) regex.lastIndex++;
+        }
+      } else {
+        const single = testText.match(regex);
+        if (single) res.push(single[0]);
+      }
+      return res;
+    } catch {
+      return [];
+    }
+  }, [pattern, flags, testText]);
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Search className="text-violet-500" size={18} />
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Regex Tester & Debugger</h3>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-4 gap-2">
+        <div className="md:col-span-3 flex items-center bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-1.5 shadow-xs">
+          <span className="text-zinc-400 font-mono text-xs pr-1">/</span>
+          <input
+            type="text"
+            value={pattern}
+            onChange={e => setPattern(e.target.value)}
+            className="flex-1 bg-transparent text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none"
+            placeholder="Pattern..."
+          />
+          <span className="text-zinc-400 font-mono text-xs pl-1">/</span>
+        </div>
+
+        <input
+          type="text"
+          value={flags}
+          onChange={e => setFlags(e.target.value)}
+          placeholder="Flags (g, i, m)"
+          className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-xl px-3 py-1.5 text-xs font-mono text-zinc-900 dark:text-zinc-100 focus:outline-none"
+        />
+      </div>
+
+      {/* Preset Library */}
+      <div className="flex items-center gap-1.5 overflow-x-auto text-xs">
+        <span className="text-[10px] uppercase font-bold text-zinc-400">Presets:</span>
+        <button onClick={() => setPattern('[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}')} className="px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 rounded text-[11px] font-medium">Email</button>
+        <button onClick={() => setPattern('\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b')} className="px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 rounded text-[11px] font-medium">IPv4</button>
+        <button onClick={() => setPattern('https?:\\/\\/[^\\s/$.?#].[^\\s]*')} className="px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 rounded text-[11px] font-medium">URL</button>
+        <button onClick={() => setPattern('[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}')} className="px-2 py-0.5 bg-zinc-100 dark:bg-zinc-800 rounded text-[11px] font-medium">UUID</button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-1">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">Test String</label>
+          <textarea
+            rows={6}
+            value={testText}
+            onChange={e => setTestText(e.target.value)}
+            className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">Matches ({matches.length})</label>
+          <div className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-3 min-h-[140px] space-y-2 shadow-sm">
+            {matches.length === 0 ? (
+              <span className="text-xs text-zinc-400 font-mono">No matches found.</span>
+            ) : (
+              matches.map((m, i) => (
+                <div key={i} className="p-2 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 rounded-xl font-mono text-xs font-bold">
+                  Match #{i + 1}: {m}
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── 14. CRON GENERATOR & HUMANIZER ──────────────────────────────────────────
+
+const CronGeneratorTool: React.FC = () => {
+  const [expr, setExpr] = useState('*/15 * * * *');
+
+  const explanation = useMemo(() => {
+    const parts = expr.trim().split(/\s+/);
+    if (parts.length < 5) return 'Invalid cron expression format (requires 5 fields)';
+    const [min, hr, dom, mon, dow] = parts;
+    let desc = 'Runs ';
+    if (min === '*') desc += 'every minute ';
+    else if (min.startsWith('*/')) desc += `every ${min.substring(2)} minutes `;
+    else desc += `at minute ${min} `;
+
+    if (hr === '*') desc += 'every hour ';
+    else if (hr.startsWith('*/')) desc += `every ${hr.substring(2)} hours `;
+    else desc += `at hour ${hr} `;
+
+    if (dow !== '*') desc += `on day of week ${dow} `;
+    return desc;
+  }, [expr]);
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Clock className="text-violet-500" size={18} />
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Cron Expression Generator & Humanizer</h3>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <label className="text-[10px] font-bold uppercase text-zinc-400">Cron Expression (5 Fields)</label>
+        <input
+          type="text"
+          value={expr}
+          onChange={e => setExpr(e.target.value)}
+          className="w-full text-lg font-mono font-bold px-4 py-3 rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-violet-600 dark:text-violet-400 focus:outline-none focus:border-violet-500 shadow-sm"
+        />
+      </div>
+
+      <div className="p-4 bg-violet-500/10 border border-violet-500/20 rounded-2xl text-xs font-semibold text-violet-700 dark:text-violet-300">
+        💡 Explanation: <span className="font-bold">{explanation}</span>
+      </div>
+
+      <div className="flex flex-wrap gap-2 text-xs">
+        <span className="text-[10px] uppercase font-bold text-zinc-400 self-center">Presets:</span>
+        {[
+          { label: 'Every Minute', cron: '* * * * *' },
+          { label: 'Every 15 Mins', cron: '*/15 * * * *' },
+          { label: 'Every Hour', cron: '0 * * * *' },
+          { label: 'Daily Midnight', cron: '0 0 * * *' },
+          { label: 'Mon-Fri 9am', cron: '0 9 * * 1-5' }
+        ].map((p, i) => (
+          <button key={i} onClick={() => setExpr(p.cron)} className="px-3 py-1 bg-zinc-100 dark:bg-zinc-800 hover:bg-violet-500/20 rounded-xl font-mono text-[11px]">
+            {p.label} ({p.cron})
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ─── 15. SQL FORMATTER & PRETTIFIER ──────────────────────────────────────────
+
+const SqlFormatterTool: React.FC = () => {
+  const { showToast } = useToast();
+  const [sqlText, setSqlText] = useState('select id, title, status from tasks where priority = \'P1\' and completed = false order by created_at desc;');
+
+  const formattedSql = useMemo(() => {
+    let text = sqlText;
+    const keywords = ['SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'ORDER BY', 'GROUP BY', 'LIMIT', 'JOIN', 'LEFT JOIN', 'INNER JOIN', 'ON', 'INSERT INTO', 'UPDATE', 'SET', 'DELETE FROM'];
+    keywords.forEach(kw => {
+      const regex = new RegExp(`\\b${kw}\\b`, 'gi');
+      text = text.replace(regex, `\n${kw}`);
+    });
+    return text.trim();
+  }, [sqlText]);
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Database className="text-violet-500" size={18} />
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">SQL Prettifier & Formatter</h3>
+        </div>
+        <button
+          onClick={() => { navigator.clipboard.writeText(formattedSql); showToast('SQL copied'); }}
+          className="px-3 py-1 bg-violet-500/10 text-violet-600 dark:text-violet-400 hover:bg-violet-500/20 rounded-lg text-xs font-semibold flex items-center gap-1"
+        >
+          <Copy size={12} /> Copy Formatted SQL
+        </button>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="space-y-1">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">Raw SQL Query</label>
+          <textarea
+            rows={10}
+            value={sqlText}
+            onChange={e => setSqlText(e.target.value)}
+            className="w-full p-3 text-xs font-mono rounded-2xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none focus:border-violet-500"
+          />
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-[10px] font-bold uppercase text-zinc-400">Formatted SQL Output</label>
+          <pre className="p-4 bg-zinc-900 text-zinc-100 rounded-2xl text-xs font-mono overflow-x-auto min-h-[200px] border border-zinc-800 leading-relaxed">
+            {formattedSql}
+          </pre>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// ─── 16. CODE SNIPPET VAULT ──────────────────────────────────────────────────
+
+interface CodeSnippetItem {
+  id?: string;
+  title: string;
+  language: string;
+  code: string;
+  tags?: string;
+}
+
+const SnippetVaultTool: React.FC = () => {
+  const { showToast } = useToast();
+  const [snippets, setSnippets] = useState<CodeSnippetItem[]>([]);
+  const [search, setSearch] = useState('');
+  const [showAddModal, setShowAddModal] = useState(false);
+  const [formData, setFormData] = useState<CodeSnippetItem>({ title: '', language: 'javascript', code: '', tags: '' });
+
+  useEffect(() => {
+    fetchSnippets();
+  }, []);
+
+  const fetchSnippets = async () => {
+    try {
+      const data = await apiFetch<CodeSnippetItem[]>('/devutils/snippets');
+      setSnippets(data);
+    } catch (e) { console.error(e); }
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      await apiFetch('/devutils/snippets', { method: 'POST', body: JSON.stringify(formData) });
+      showToast('Snippet saved');
+      setShowAddModal(false);
+      setFormData({ title: '', language: 'javascript', code: '', tags: '' });
+      fetchSnippets();
+    } catch (e) { console.error(e); }
+  };
+
+  const handleDelete = async (id: string) => {
+    if (!confirm('Delete snippet?')) return;
+    try {
+      await apiFetch(`/devutils/snippets/${id}`, { method: 'DELETE' });
+      showToast('Snippet deleted');
+      fetchSnippets();
+    } catch (e) { console.error(e); }
+  };
+
+  const filtered = snippets.filter(s => 
+    s.title.toLowerCase().includes(search.toLowerCase()) || 
+    (s.tags && s.tags.toLowerCase().includes(search.toLowerCase()))
+  );
+
+  return (
+    <div className="w-full space-y-4 font-sans">
+      <div className="bg-white dark:bg-zinc-900 rounded-2xl border border-zinc-200 dark:border-zinc-800 p-4 shadow-sm flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <Bookmark className="text-violet-500" size={18} />
+          <h3 className="text-sm font-bold text-zinc-900 dark:text-zinc-100">Code Snippet & Gist Vault</h3>
+        </div>
+
+        <button
+          onClick={() => setShowAddModal(true)}
+          className="px-4 py-2 bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold flex items-center gap-1 shadow-sm"
+        >
+          <Plus size={14} /> New Snippet
+        </button>
+      </div>
+
+      <input
+        type="text"
+        value={search}
+        onChange={e => setSearch(e.target.value)}
+        placeholder="Search code snippets by title or tags..."
+        className="w-full px-4 py-2 text-xs rounded-xl border border-zinc-200 dark:border-zinc-800 bg-white dark:bg-zinc-900 text-zinc-900 dark:text-zinc-100 focus:outline-none"
+      />
+
+      {/* Add Modal */}
+      {showAddModal && (
+        <form onSubmit={handleSave} className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 p-4 rounded-2xl space-y-3 shadow-md">
+          <h4 className="font-bold text-xs">Create Code Snippet</h4>
+          <div className="grid grid-cols-2 gap-3">
+            <input
+              type="text"
+              required
+              placeholder="Title..."
+              value={formData.title}
+              onChange={e => setFormData({ ...formData, title: e.target.value })}
+              className="p-2 text-xs border rounded-xl bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+            />
+            <select
+              value={formData.language}
+              onChange={e => setFormData({ ...formData, language: e.target.value })}
+              className="p-2 text-xs border rounded-xl bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+            >
+              <option value="javascript">JavaScript</option>
+              <option value="java">Java</option>
+              <option value="sql">SQL</option>
+              <option value="python">Python</option>
+              <option value="bash">Bash / Shell</option>
+              <option value="json">JSON</option>
+            </select>
+          </div>
+
+          <textarea
+            rows={5}
+            required
+            placeholder="Paste snippet code here..."
+            value={formData.code}
+            onChange={e => setFormData({ ...formData, code: e.target.value })}
+            className="w-full p-3 text-xs font-mono border rounded-xl bg-zinc-50 dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100"
+          />
+
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setShowAddModal(false)} className="px-3 py-1.5 text-xs">Cancel</button>
+            <button type="submit" className="px-4 py-1.5 bg-violet-600 text-white rounded-xl text-xs font-bold">Save Snippet</button>
+          </div>
+        </form>
+      )}
+
+      {/* Snippet Grid */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {filtered.map(s => (
+          <div key={s.id} className="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl p-4 space-y-2 shadow-xs">
+            <div className="flex justify-between items-center">
+              <h4 className="font-bold text-xs text-zinc-900 dark:text-zinc-100">{s.title}</h4>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={() => { navigator.clipboard.writeText(s.code); showToast('Snippet copied'); }}
+                  className="p-1 text-zinc-400 hover:text-violet-600"
+                  title="Copy code"
+                >
+                  <Copy size={13} />
+                </button>
+                <button
+                  onClick={() => s.id && handleDelete(s.id)}
+                  className="p-1 text-zinc-400 hover:text-rose-500"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            </div>
+
+            <pre className="p-3 bg-zinc-50 dark:bg-zinc-950 rounded-xl text-xs font-mono overflow-x-auto max-h-[150px] border border-zinc-200 dark:border-zinc-800/80 text-zinc-900 dark:text-zinc-100">
+              {s.code}
+            </pre>
+          </div>
+        ))}
       </div>
     </div>
   );

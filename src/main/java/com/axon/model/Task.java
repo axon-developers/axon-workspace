@@ -28,9 +28,14 @@ public class Task {
     private String recurringDay;  // "MON", "TUE" ... or day number "1"..."31"
     private String nextDueDate;
 
-    // Meta
+    // Meta & Analytics
     private String createdAt;
     private String updatedAt;
+    private String completedAt;
+    private Integer timeSpentMinutes;
+    private String noteId;
+    private String sectionName;
+    private String tagColor;
 
     public Task() {}
 
@@ -95,4 +100,19 @@ public class Task {
 
     public String getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
+
+    public String getCompletedAt() { return completedAt; }
+    public void setCompletedAt(String completedAt) { this.completedAt = completedAt; }
+
+    public Integer getTimeSpentMinutes() { return timeSpentMinutes; }
+    public void setTimeSpentMinutes(Integer timeSpentMinutes) { this.timeSpentMinutes = timeSpentMinutes; }
+
+    public String getNoteId() { return noteId; }
+    public void setNoteId(String noteId) { this.noteId = noteId; }
+
+    public String getSectionName() { return sectionName; }
+    public void setSectionName(String sectionName) { this.sectionName = sectionName; }
+
+    public String getTagColor() { return tagColor; }
+    public void setTagColor(String tagColor) { this.tagColor = tagColor; }
 }

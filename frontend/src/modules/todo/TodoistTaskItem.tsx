@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { 
-  Check, Calendar, Clock, Flag, Tag, Trash2, Edit3, ChevronDown, ChevronRight, Plus, Hash, Bell, RefreshCw 
+  Check, Calendar, Clock, Flag, Tag, Trash2, Edit3, ChevronDown, ChevronRight, Plus, Hash, Bell, RefreshCw, Flame, Layers
 } from 'lucide-react';
 
 export interface Subtask {
@@ -17,6 +17,7 @@ export interface Task {
   priority: 'P1' | 'P2' | 'P3' | 'P4';
   projectId?: string;
   sectionId?: string;
+  sectionName?: string;
   dueDate?: string;
   dueTime?: string;
   label?: string;
@@ -26,6 +27,12 @@ export interface Task {
   reminderMinutesBefore?: number;
   recurringType?: 'none' | 'daily' | 'weekly' | 'monthly' | 'weekdays';
   recurringDay?: string;
+  // Focus & Meta
+  timeSpentMinutes?: number;
+  noteId?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  completedAt?: string;
 }
 
 interface TodoistTaskItemProps {
@@ -35,7 +42,11 @@ interface TodoistTaskItemProps {
   onDelete: (id: string) => void;
   onAddSubtask?: (taskId: string, subtaskTitle: string) => void;
   onToggleSubtask?: (taskId: string, subtaskId: string) => void;
+  onStartPomodoro?: (task: Task) => void;
+  isSelected?: boolean;
+  onToggleSelect?: (taskId: string) => void;
   projectName?: string;
+  isFocusedItem?: boolean;
 }
 
 export function TodoistTaskItem({
@@ -45,7 +56,11 @@ export function TodoistTaskItem({
   onDelete,
   onAddSubtask,
   onToggleSubtask,
-  projectName = 'Inbox'
+  onStartPomodoro,
+  isSelected,
+  onToggleSelect,
+  projectName = 'Inbox',
+  isFocusedItem
 }: TodoistTaskItemProps) {
   const [expandedSubtasks, setExpandedSubtasks] = useState(false);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
@@ -78,14 +93,27 @@ export function TodoistTaskItem({
   };
 
   return (
-    <div className="group bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700/80 rounded-xl px-3 py-2 shadow-2xs transition-all space-y-1">
+    <div className={`group bg-white dark:bg-zinc-900 border ${
+      isFocusedItem ? 'border-violet-500 ring-1 ring-violet-500/50' : 'border-zinc-200 dark:border-zinc-800/80 hover:border-zinc-300 dark:hover:border-zinc-700/80'
+    } rounded-xl px-3 py-2 shadow-2xs transition-all space-y-1 ${isSelected ? 'bg-violet-50/50 dark:bg-violet-950/20' : ''}`}>
       
       <div className="flex items-center gap-2.5">
+        {/* Multi-Select Checkbox */}
+        {onToggleSelect && task.id && (
+          <input
+            type="checkbox"
+            checked={isSelected || false}
+            onChange={() => onToggleSelect(task.id!)}
+            className="rounded text-violet-600 focus:ring-violet-500 h-3.5 w-3.5 cursor-pointer shrink-0"
+            title="Select for batch action"
+          />
+        )}
+
         {/* Todoist Circular Radio Button */}
         <button
           onClick={() => onToggleComplete(task)}
           className={`h-4.5 w-4.5 rounded-full border-2 ${priorityStyles[currentPriority].ring} flex items-center justify-center shrink-0 transition-all ${
-            task.completed ? 'bg-zinc-400 border-zinc-400 text-white dark:bg-zinc-600 dark:border-zinc-600' : ''
+            task.completed ? 'bg-zinc-400 border-zinc-400 text-white dark:bg-zinc-600 dark:border-zinc-600 scale-105' : ''
           }`}
           title="Mark complete"
         >
@@ -95,9 +123,12 @@ export function TodoistTaskItem({
         {/* Task Content */}
         <div className="flex-1 min-w-0 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
           <div className="flex items-center gap-2 min-w-0">
-            <h4 className={`text-xs font-semibold leading-snug text-zinc-900 dark:text-zinc-100 truncate ${
-              task.completed ? 'line-through text-zinc-400 dark:text-zinc-500' : ''
-            }`}>
+            <h4 
+              onClick={() => onEdit(task)}
+              className={`text-xs font-semibold leading-snug text-zinc-900 dark:text-zinc-100 truncate cursor-pointer hover:text-violet-600 dark:hover:text-violet-400 ${
+                task.completed ? 'line-through text-zinc-400 dark:text-zinc-500' : ''
+              }`}
+            >
               {task.title}
             </h4>
             
@@ -126,6 +157,12 @@ export function TodoistTaskItem({
               </span>
             )}
 
+            {task.sectionName && (
+              <span className="hidden sm:flex items-center gap-0.5 text-indigo-600 dark:text-indigo-400 bg-indigo-500/10 px-1.5 py-0.5 rounded font-mono text-[9px]">
+                <Layers size={9} /> {task.sectionName}
+              </span>
+            )}
+
             {task.label && (
               <span className="hidden sm:flex items-center gap-0.5 text-zinc-500 dark:text-zinc-400 bg-zinc-100 dark:bg-zinc-800/60 px-1.5 py-0.5 rounded text-[9px]">
                 <Tag size={9} /> {task.label}
@@ -135,6 +172,13 @@ export function TodoistTaskItem({
             {currentPriority !== 'P4' && (
               <span className={`px-1.5 py-0.2 rounded font-bold font-mono text-[9px] ${priorityStyles[currentPriority].bg}`}>
                 {currentPriority}
+              </span>
+            )}
+
+            {/* ⏱️ Logged Focus Time Badge */}
+            {task.timeSpentMinutes !== undefined && task.timeSpentMinutes > 0 && (
+              <span className="flex items-center gap-0.5 text-amber-600 dark:text-amber-400 bg-amber-500/10 px-1.5 py-0.5 rounded font-semibold text-[9px]">
+                <Flame size={9} /> {task.timeSpentMinutes}m
               </span>
             )}
 
@@ -164,6 +208,15 @@ export function TodoistTaskItem({
 
             {/* Hover Action Bar */}
             <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-1">
+              {onStartPomodoro && !task.completed && (
+                <button
+                  onClick={() => onStartPomodoro(task)}
+                  className="p-1 text-rose-500 hover:text-rose-600 hover:bg-rose-500/10 rounded-md"
+                  title="Start Pomodoro Focus Session"
+                >
+                  <Flame size={12} />
+                </button>
+              )}
               <button 
                 onClick={() => onEdit(task)} 
                 className="p-1 text-zinc-400 hover:text-violet-600 dark:hover:text-violet-400 rounded-md"

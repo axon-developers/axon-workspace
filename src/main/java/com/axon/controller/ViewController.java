@@ -11,6 +11,7 @@ public class ViewController {
         "/cards",
         "/notes",
         "/worldclock",
+        "/mreq",
         "/dashboard"
     })
     public String forward() {

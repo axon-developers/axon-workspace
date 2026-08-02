@@ -12,14 +12,16 @@ import { JenxModule } from './modules/jenx/JenxModule';
 import { ZoweModule } from './modules/zowe/ZoweModule';
 import { LoraModule } from './modules/lora/LoraModule';
 import { DevUtilsModule } from './modules/devutils/DevUtilsModule';
+import { MReqModule } from './modules/mreq/MReqModule';
 import { HelpModule } from './modules/help/HelpModule';
 import { KeyboardShortcutsModal } from './components/KeyboardShortcutsModal';
 import { apiFetch } from './lib/api';
 
 import { CommandPalette } from './components/CommandPalette';
 import { NotificationBell } from './components/NotificationBell';
+import { Zap } from 'lucide-react';
 
-type Tab = 'dashboard' | 'todo' | 'cards' | 'stocks' | 'notes' | 'worldclock' | 'kubemate' | 'jenx' | 'zowe' | 'lora' | 'devutils' | 'help' | 'settings';
+type Tab = 'dashboard' | 'todo' | 'cards' | 'stocks' | 'notes' | 'worldclock' | 'kubemate' | 'jenx' | 'zowe' | 'lora' | 'devutils' | 'mreq' | 'help' | 'settings';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<Tab>('dashboard');
@@ -140,6 +142,7 @@ export default function App() {
     { id: 'zowe', name: 'Zowe', icon: Terminal },
     { id: 'lora', name: 'Lora Logs', icon: Activity },
     { id: 'devutils', name: 'Dev Utils', icon: Wrench },
+    { id: 'mreq', name: 'mReq Suite', icon: Zap },
     { id: 'help', name: 'Help & Guide', icon: HelpCircle },
     { id: 'settings', name: 'Settings', icon: SettingsIcon },
   ] as const;
@@ -206,6 +209,8 @@ export default function App() {
         return <LoraModule />;
       case 'devutils':
         return <DevUtilsModule />;
+      case 'mreq':
+        return <MReqModule />;
       case 'help':
         return <HelpModule />;
       case 'settings':

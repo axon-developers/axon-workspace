@@ -3,10 +3,12 @@ export interface ParsedTaskInput {
   dueDate?: string;
   dueTime?: string;
   projectId?: string;
+  sectionName?: string;
   label?: string;
   priority: 'P1' | 'P2' | 'P3' | 'P4';
   recurringType?: 'none' | 'daily' | 'weekly' | 'monthly' | 'weekdays';
   recurringDay?: string;
+  reminderMinutesBefore?: number;
 }
 
 const DAY_MAP: Record<string, string> = {
@@ -18,11 +20,13 @@ export function parseTaskInput(input: string): ParsedTaskInput {
   let title = input;
   let priority: 'P1' | 'P2' | 'P3' | 'P4' = 'P4';
   let projectId: string | undefined;
+  let sectionName: string | undefined;
   let label: string | undefined;
   let dueDate: string | undefined;
   let dueTime: string | undefined;
   let recurringType: 'none' | 'daily' | 'weekly' | 'monthly' | 'weekdays' | undefined;
   let recurringDay: string | undefined;
+  let reminderMinutesBefore: number | undefined;
 
   const today = new Date();
 
@@ -40,44 +44,50 @@ export function parseTaskInput(input: string): ParsedTaskInput {
     title = title.replace(projectMatch[0], '').trim();
   }
 
-  // 3. Parse Label (@labelName)
+  // 3. Parse Section (/sectionName)
+  const sectionMatch = title.match(/\/([a-zA-Z0-9_\-]+)/);
+  if (sectionMatch) {
+    sectionName = sectionMatch[1];
+    title = title.replace(sectionMatch[0], '').trim();
+  }
+
+  // 4. Parse Label (@labelName)
   const labelMatch = title.match(/@([a-zA-Z0-9_\-]+)/);
   if (labelMatch) {
     label = labelMatch[1];
     title = title.replace(labelMatch[0], '').trim();
   }
 
-  // 4. Parse Recurring Patterns (BEFORE date parsing)
-  // "every day" / "daily"
+  // 5. Parse Reminders ("remind 15m", "remind 10 min", "remind 1h")
+  const reminderMatch = title.match(/\bremind\s+(\d+)\s*(m|min|mins|h|hr|hrs)?\s*(before)?\b/i);
+  if (reminderMatch) {
+    const amount = parseInt(reminderMatch[1], 10);
+    const unit = reminderMatch[2] ? reminderMatch[2].toLowerCase() : 'm';
+    reminderMinutesBefore = unit.startsWith('h') ? amount * 60 : amount;
+    title = title.replace(reminderMatch[0], '').trim();
+  }
+
+  // 6. Parse Recurring Patterns (BEFORE date parsing)
   if (/\b(every\s+day|daily)\b/i.test(title)) {
     recurringType = 'daily';
     title = title.replace(/\b(every\s+day|daily)\b/i, '').trim();
-  }
-  // "every weekday" / "weekdays"
-  else if (/\b(every\s+weekday|weekdays)\b/i.test(title)) {
+  } else if (/\b(every\s+weekday|weekdays)\b/i.test(title)) {
     recurringType = 'weekdays';
     title = title.replace(/\b(every\s+weekday|weekdays)\b/i, '').trim();
-  }
-  // "every week" / "weekly"
-  else if (/\b(every\s+week|weekly)\b/i.test(title)) {
+  } else if (/\b(every\s+week|weekly)\b/i.test(title)) {
     recurringType = 'weekly';
     title = title.replace(/\b(every\s+week|weekly)\b/i, '').trim();
-  }
-  // "every monday" etc.
-  else if (/\bevery\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(title)) {
+  } else if (/\bevery\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i.test(title)) {
     const everyDayMatch = title.match(/\bevery\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i);
     if (everyDayMatch) {
       recurringType = 'weekly';
       recurringDay = DAY_MAP[everyDayMatch[1].toLowerCase()];
       title = title.replace(everyDayMatch[0], '').trim();
     }
-  }
-  // "every month" / "monthly" / "every 1st" etc.
-  else if (/\b(every\s+month|monthly)\b/i.test(title)) {
+  } else if (/\b(every\s+month|monthly)\b/i.test(title)) {
     recurringType = 'monthly';
     title = title.replace(/\b(every\s+month|monthly)\b/i, '').trim();
-  }
-  else if (/\bevery\s+(\d{1,2})(st|nd|rd|th)?\b/i.test(title)) {
+  } else if (/\bevery\s+(\d{1,2})(st|nd|rd|th)?\b/i.test(title)) {
     const dayNumMatch = title.match(/\bevery\s+(\d{1,2})(st|nd|rd|th)?\b/i);
     if (dayNumMatch) {
       recurringType = 'monthly';
@@ -86,8 +96,16 @@ export function parseTaskInput(input: string): ParsedTaskInput {
     }
   }
 
-  // 5. Parse Date Keywords
-  if (/\b(today)\b/i.test(title)) {
+  // 7. Parse Relative Date Keywords ("in 3 days", "in 1 day", "in 2 weeks")
+  const relativeDaysMatch = title.match(/\bin\s+(\d+)\s+(day|days|week|weeks)\b/i);
+  if (relativeDaysMatch) {
+    const amount = parseInt(relativeDaysMatch[1], 10);
+    const unit = relativeDaysMatch[2].toLowerCase();
+    const futureDate = new Date(today);
+    futureDate.setDate(futureDate.getDate() + (unit.startsWith('week') ? amount * 7 : amount));
+    dueDate = futureDate.toISOString().split('T')[0];
+    title = title.replace(relativeDaysMatch[0], '').trim();
+  } else if (/\b(today)\b/i.test(title)) {
     dueDate = today.toISOString().split('T')[0];
     title = title.replace(/\b(today)\b/i, '').trim();
   } else if (/\b(tomorrow)\b/i.test(title)) {
@@ -107,7 +125,7 @@ export function parseTaskInput(input: string): ParsedTaskInput {
     title = title.replace(/\b(this week)\b/i, '').trim();
   }
 
-  // 6. Parse Time (e.g., "at 5pm", "at 10:30am", "17:00")
+  // 8. Parse Time (e.g., "at 5pm", "at 10:30am", "17:00")
   const timeMatch = title.match(/\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b/i);
   if (timeMatch) {
     let hrs = parseInt(timeMatch[1], 10);
@@ -129,9 +147,11 @@ export function parseTaskInput(input: string): ParsedTaskInput {
     dueDate,
     dueTime,
     projectId,
+    sectionName,
     label,
     priority,
     recurringType,
-    recurringDay
+    recurringDay,
+    reminderMinutesBefore
   };
 }

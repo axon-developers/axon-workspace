@@ -1,5 +1,6 @@
 package com.axon.controller;
 
+import com.axon.service.StorageService;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
@@ -7,18 +8,191 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 import java.math.BigInteger;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.cert.CertificateFactory;
 import java.security.cert.X509Certificate;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
+import java.util.stream.Collectors;
+
+import com.axon.model.Settings;
+import com.axon.util.SslUtils;
 
 @RestController
 @RequestMapping("/api/devutils")
 @CrossOrigin(origins = "*")
 public class DevUtilsController {
+
+    private static final String MODULE_NAME = "devutils";
+    private static final String SNIPPETS_FILE = "snippets.json";
+
+    private final StorageService storageService;
+    private final HttpClient defaultHttpClient;
+
+    public DevUtilsController(StorageService storageService) {
+        this.storageService = storageService;
+        this.defaultHttpClient = SslUtils.createHttpClient(false);
+    }
+
+    // --- API PROXY DTOs & Endpoint ---
+    public static class ApiProxyRequest {
+        public String method; // GET, POST, PUT, DELETE, PATCH
+        public String url;
+        public Map<String, String> headers;
+        public String body;
+        public Boolean ignoreSslErrors;
+    }
+
+    public static class ApiProxyResponse {
+        public int statusCode;
+        public String statusText;
+        public long latencyMs;
+        public Map<String, String> headers = new LinkedHashMap<>();
+        public String body;
+        public String error;
+        public boolean isSslError;
+        public String sslDetails;
+    }
+
+    @PostMapping("/proxy")
+    public ResponseEntity<ApiProxyResponse> proxyHttpRequest(@RequestBody ApiProxyRequest req) {
+        ApiProxyResponse res = new ApiProxyResponse();
+        long startTime = System.currentTimeMillis();
+
+        try {
+            if (req.url == null || req.url.isBlank()) {
+                res.error = "URL is required";
+                return ResponseEntity.badRequest().body(res);
+            }
+
+            Settings settings = storageService.readObject("settings", "settings.json", Settings.class, new Settings());
+            boolean disableSsl = Boolean.TRUE.equals(req.ignoreSslErrors) || (settings != null && settings.isDisableSslVerification());
+            HttpClient client = disableSsl ? SslUtils.createHttpClient(true) : defaultHttpClient;
+
+            String method = req.method != null ? req.method.toUpperCase() : "GET";
+            HttpRequest.Builder builder = HttpRequest.newBuilder()
+                    .uri(URI.create(req.url.trim()))
+                    .timeout(Duration.ofSeconds(30));
+
+            // Set headers
+            if (req.headers != null) {
+                req.headers.forEach((k, v) -> {
+                    if (k != null && !k.isBlank() && v != null) {
+                        try { builder.header(k.trim(), v.trim()); } catch (Exception ignored) {}
+                    }
+                });
+            }
+
+            // Set body
+            HttpRequest.BodyPublisher publisher = (req.body != null && !req.body.isBlank())
+                    ? HttpRequest.BodyPublishers.ofString(req.body)
+                    : HttpRequest.BodyPublishers.noBody();
+
+            if ("POST".equals(method) || "PUT".equals(method) || "PATCH".equals(method)) {
+                builder.method(method, publisher);
+            } else if ("DELETE".equals(method)) {
+                builder.method("DELETE", publisher);
+            } else {
+                builder.GET();
+            }
+
+            HttpRequest request = builder.build();
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+
+            long endTime = System.currentTimeMillis();
+            res.statusCode = response.statusCode();
+            res.statusText = String.valueOf(response.statusCode());
+            res.latencyMs = endTime - startTime;
+            res.body = response.body();
+
+            response.headers().map().forEach((k, vList) -> {
+                if (k != null && vList != null && !vList.isEmpty()) {
+                    res.headers.put(k, String.join(", ", vList));
+                }
+            });
+
+            return ResponseEntity.ok(res);
+        } catch (Exception e) {
+            res.latencyMs = System.currentTimeMillis() - startTime;
+            res.statusCode = 500;
+            if (SslUtils.isSslException(e)) {
+                res.isSslError = true;
+                res.sslDetails = SslUtils.formatSslErrorMessage(e, req.url);
+                res.error = "SSL Certificate Verification Failed: " + (e.getMessage() != null ? e.getMessage() : "Untrusted certificate");
+            } else {
+                res.error = "Request execution failed: " + e.getMessage();
+            }
+            return ResponseEntity.ok(res);
+        }
+    }
+
+    // --- CODE SNIPPET VAULT DTOs & Endpoints ---
+    public static class CodeSnippet {
+        private String id;
+        private String title;
+        private String language;
+        private String code;
+        private String tags;
+        private String updatedAt;
+
+        public CodeSnippet() {}
+
+        public String getId() { return id; }
+        public void setId(String id) { this.id = id; }
+
+        public String getTitle() { return title; }
+        public void setTitle(String title) { this.title = title; }
+
+        public String getLanguage() { return language; }
+        public void setLanguage(String language) { this.language = language; }
+
+        public String getCode() { return code; }
+        public void setCode(String code) { this.code = code; }
+
+        public String getTags() { return tags; }
+        public void setTags(String tags) { this.tags = tags; }
+
+        public String getUpdatedAt() { return updatedAt; }
+        public void setUpdatedAt(String updatedAt) { this.updatedAt = updatedAt; }
+    }
+
+    @GetMapping("/snippets")
+    public List<CodeSnippet> getSnippets() {
+        return storageService.readList(MODULE_NAME, SNIPPETS_FILE, CodeSnippet.class);
+    }
+
+    @PostMapping("/snippets")
+    public CodeSnippet saveSnippet(@RequestBody CodeSnippet snippet) {
+        List<CodeSnippet> snippets = getSnippets();
+        snippet.setUpdatedAt(Instant.now().toString());
+
+        if (snippet.getId() == null || snippet.getId().isBlank()) {
+            snippet.setId(UUID.randomUUID().toString());
+            snippets.add(snippet);
+        } else {
+            snippets = snippets.stream()
+                    .map(s -> s.getId().equals(snippet.getId()) ? snippet : s)
+                    .collect(Collectors.toList());
+        }
+
+        storageService.writeList(MODULE_NAME, SNIPPETS_FILE, snippets);
+        return snippet;
+    }
+
+    @DeleteMapping("/snippets/{id}")
+    public void deleteSnippet(@PathVariable String id) {
+        List<CodeSnippet> snippets = getSnippets().stream()
+                .filter(s -> !s.getId().equals(id))
+                .collect(Collectors.toList());
+        storageService.writeList(MODULE_NAME, SNIPPETS_FILE, snippets);
+    }
 
     public static class CertInspectionResult {
         public boolean ok;

@@ -391,6 +391,9 @@ public class JenxService {
         return null;
     }
 
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private StorageService storageService;
+
     // ─── HTTP Helpers ────────────────────────────────────────────────────────────
 
     private HttpURLConnection openConnection(String urlStr, JenxConfig config) throws Exception {
@@ -398,6 +401,15 @@ public class JenxService {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(CONNECT_TIMEOUT_MS);
         conn.setReadTimeout(READ_TIMEOUT_MS);
+
+        boolean disableSsl = false;
+        if (storageService != null) {
+            Settings settings = storageService.readObject("settings", "settings.json", Settings.class, new Settings());
+            if (settings != null && settings.isDisableSslVerification()) {
+                disableSsl = true;
+            }
+        }
+        com.axon.util.SslUtils.configureConnection(conn, disableSsl);
 
         // Basic Auth
         String credentials = config.getUsername() + ":" + config.getApiToken();

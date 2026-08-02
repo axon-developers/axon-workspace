@@ -10,6 +10,7 @@ public class Settings {
     private String userName;    // User display name
     private String userTitle;   // User role or title (e.g. "Software Engineer")
     private String profilePic;  // Base64 image string or avatar URI
+    private boolean disableSslVerification; // Postman/Insomnia-style SSL certificate verification bypass
 
     public Settings() {
         this.theme = "dark";
@@ -18,6 +19,7 @@ public class Settings {
         this.userName = "Axon User";
         this.userTitle = "Workspace Lead";
         this.profilePic = "";
+        this.disableSslVerification = false;
     }
 
     public Settings(String theme, String accentColor, String fontSize, String userName, String userTitle, String profilePic) {
@@ -27,6 +29,7 @@ public class Settings {
         this.userName = userName;
         this.userTitle = userTitle;
         this.profilePic = profilePic;
+        this.disableSslVerification = false;
     }
 
     public String getTheme() { return theme; }
@@ -46,4 +49,7 @@ public class Settings {
 
     public String getProfilePic() { return profilePic; }
     public void setProfilePic(String profilePic) { this.profilePic = profilePic; }
+
+    public boolean isDisableSslVerification() { return disableSslVerification; }
+    public void setDisableSslVerification(boolean disableSslVerification) { this.disableSslVerification = disableSslVerification; }
 }
